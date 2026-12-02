@@ -1,10 +1,14 @@
 'use strict';
-/* Diario de Inglés — avance por paralelo, temas con audio y pronunciación figurada.
-   Todo se guarda en este celular: el texto en localStorage y las fotos en IndexedDB. */
-const VERSION_APP = 1;
-const CLAVE = 'diario_ingles_v1';
-const C = CONTENIDO;
+/* Diario de Clases — avance de cada asignatura y curso: Inglés, Matemática, ECA y Estudios Sociales.
+   Todo se guarda en este celular: el texto en localStorage y las fotos en IndexedDB.
+   La versión 1 era solo de Inglés. Al abrir la 2 se agregan las otras asignaturas sin tocar lo ya anotado,
+   y antes se guarda aparte una copia intacta de los datos de la versión 1. */
+const VERSION_APP = 2;
+const CLAVE = 'diario_ingles_v1';               // la misma clave de la versión 1: así no se pierde nada
+const CLAVE_ANTES_V2 = 'diario_ingles_antes_de_v2';
+const C = CONTENIDO, T2 = TEMARIOS;
 const COLORES = ['#2F6FDE','#D9731A','#1F9A5A','#9B4DCA','#C23B5A','#0F8B9A'];
+const COLOR_HOY = '#3B4CC0';
 const DIAS = ['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
 const DIAS_C = ['dom','lun','mar','mié','jue','vie','sáb'];
 const MESES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
@@ -20,11 +24,11 @@ const ahora = () => Date.now();
 const cap = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
 const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[¿?¡!.,;:«»"“”'’]/g, ' ').replace(/\s+/g, ' ').trim();
 const esperar = ms => new Promise(r => setTimeout(r, ms));
+const plural = (n, uno, varios) => n + ' ' + (n === 1 ? uno : varios);
 
 const IC = {
   parla:'<svg viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 010 7M18.5 5.5a9 9 0 010 13"/></svg>',
   x:'<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
-  atras:'<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
   engr:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>',
   lapiz:'<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 6l4 4"/></svg>',
   mic:'<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg>',
@@ -33,6 +37,25 @@ const IC = {
   play:'<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg>',
   pausa:'<svg viewBox="0 0 24 24"><path d="M6.5 5h3.5v14H6.5zM14 5h3.5v14H14z"/></svg>',
   lupa:'<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>',
+};
+// Íconos de la barra de abajo
+const NAVI = {
+  hoy:'<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><path d="M8 14h3v3H8z"/></svg>',
+  ing:'<svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 01-11.6 7.1L4 21l1.9-5.4A8 8 0 1121 12z"/></svg>',
+  mat:'<svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 12h2M14 12h2M8 16h2M14 16h2"/></svg>',
+  eca:'<svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 100 18c1.1 0 1.6-.8 1.6-1.6 0-1.3-1.1-1.6-1.1-2.6 0-.9.7-1.6 1.6-1.6H16a5 5 0 005-5c0-4-4-7.2-9-7.2z"/><circle cx="7.5" cy="11.5" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="14.5" cy="7.5" r="1"/></svg>',
+  soc:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/></svg>',
+  libro:'<svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2z"/><path d="M4 21V5M9 8h6"/></svg>',
+  mas:'<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>',
+};
+const navIco = k => NAVI[k] || NAVI.libro;
+// Ejemplos para los campos del formulario, según la asignatura
+const PH = {
+  ing:{resumen:'Ej.: Vimos el video de los colores, practicamos 6 colores y los copiaron con dibujo.', deber:'Ej.: Dibujar y escribir 5 colores'},
+  mat:{resumen:'Ej.: Suma de enteros con la recta; hicieron 10 ejercicios y 3 pasaron a la pizarra.', deber:'Ej.: Ficha, ejercicios 1 al 6'},
+  eca:{resumen:'Ej.: Leímos sobre la caricatura y empezaron el dibujo en la cuadrícula; falta pintar.', deber:'Ej.: Terminar de pintar el dibujo'},
+  soc:{resumen:'Ej.: Abrimos con la pregunta de Beringia, hicimos el juicio de las teorías y llenaron el boleto de salida.', deber:'Ej.: Preguntar a un familiar qué recuerda de 1995'},
+  otro:{resumen:'Ej.: Qué se explicó, qué hicieron y cómo respondieron.', deber:'Ej.: Ejercicios de la página 20'},
 };
 
 // ---------- Fechas ----------
@@ -43,31 +66,74 @@ function fCorta(s){ const d = aFecha(s); return DIAS_C[d.getDay()] + ' ' + d.get
 function fLarga(s){ const d = aFecha(s); return DIAS[d.getDay()] + ' ' + d.getDate() + ' de ' + MESES[d.getMonth()]; }
 function haceDias(ms){ if(!ms) return null; return Math.floor((ahora() - ms) / 86400000); }
 function minutos(hhmm){ const [h,m] = String(hhmm||'0:0').split(':').map(Number); return (h||0)*60 + (m||0); }
+function aHora(min){ min = ((min % 1440) + 1440) % 1440; return String(Math.floor(min/60)).padStart(2,'0') + ':' + String(min%60).padStart(2,'0'); }
+const ORD = n => n === 1 ? '1.er' : n === 3 ? '3.er' : n + '.º';
 
 // ---------- Estado ----------
 const pal = a => ({en:a[0], es:a[1], fig:a[2] || '', say:a[3] || ''});
-function temasIniciales(){
-  return C.temas.map((t, i) => ({id:t.id, icono:t.icono, es:t.es, en:t.en, yt:t.yt,
+function temasIngles(){
+  return C.temas.map((t, i) => ({id:t.id, prog:'ing7', unidad:'', icono:t.icono, es:t.es, en:t.en, yt:t.yt,
     vocab:t.vocab.map(pal), frases:t.frases.map(pal), video:'', notas:'', orden:i}));
 }
+function materiaSemilla(m){
+  return {id:m.id, nombre:m.nombre, corto:m.corto, icono:m.icono, ico:m.ico, color:m.color,
+    hicimos:(m.hicimos || (m.id === 'ing' ? C.hicimos : T2.hicimosGenerico)).slice()};
+}
+// Agrega lo nuevo de la versión 2 (asignaturas, cursos, temas, horario sugerido). Nunca borra ni cambia lo que ya existe.
+function sembrarV2(X){
+  for(const m of T2.materias) if(!X.materias.some(x => x.id === m.id)) X.materias.push(materiaSemilla(m));
+  for(const p of T2.programas) if(!X.programas.some(x => x.id === p.id)) X.programas.push({...p});
+  const ocupado = (dia, hora) => X.paralelos.some(p => (p.horario || []).some(h => h.dia === dia && h.hora === hora));
+  const ingles = X.paralelos.filter(p => p.prog === 'ing7');
+  if(ingles.every(p => !(p.horario || []).length))
+    for(const p of ingles){ const h = T2.horarioIngles[p.id]; if(h) p.horario = h.filter(([d, hr]) => !ocupado(d, hr)).map(([dia, hora]) => ({dia, hora})); }
+  for(const c of T2.cursos) if(!X.paralelos.some(x => x.id === c.id))
+    X.paralelos.push({id:c.id, prog:c.prog, nombre:c.nombre, color:c.color, horario:c.horario.filter(([d, hr]) => !ocupado(d, hr)).map(([dia, hora]) => ({dia, hora}))});
+  for(const [prog, unidades] of Object.entries(T2.temas)){
+    let orden = Math.max(-1, ...X.temas.filter(t => t.prog === prog).map(t => t.orden || 0));
+    let n = 0;
+    for(const [unidad, lista] of unidades) for(const [icono, es, en] of lista){
+      const id = prog + '-' + String(++n).padStart(2, '0');
+      if(X.temas.some(t => t.id === id)) continue;
+      X.temas.push({id, prog, unidad, icono, es, en:en || '', yt:'', vocab:[], frases:[], video:'', notas:'', orden:++orden});
+    }
+  }
+}
 function estadoInicial(){
-  return {
-    v:1,
-    paralelos:['A','B','C'].map((l, i) => ({id:l, nombre:'7.º ' + l, color:COLORES[i], horario:[]})),
-    temas:temasIniciales(),
-    est:{}, clases:[],
-    ajustes:{vel:0.9, pausa:3, veces:1, voz:'', tema:'auto'},
-    ultCopia:0, creado:ahora(),
-  };
+  const X = {v:2, materias:[], programas:[],
+    paralelos:['A','B','C'].map((l, i) => ({id:l, prog:'ing7', nombre:'7.º ' + l, color:COLORES[i], horario:[]})),
+    temas:temasIngles(), est:{}, clases:[], periodos:T2.periodos.slice(), trimestres:T2.trimestres.map(t => ({...t})),
+    ajustes:{vel:0.9, pausa:3, veces:1, voz:'', tema:'auto'}, ultCopia:0, creado:ahora()};
+  sembrarV2(X);
+  return X;
+}
+// Deja cualquier dato (de la versión 1, de una copia o de la 2) listo para usar
+function normalizar(X){
+  if(!X || !Array.isArray(X.paralelos) || !Array.isArray(X.temas)) return null;
+  X.est = X.est || {}; X.clases = Array.isArray(X.clases) ? X.clases : [];
+  X.materias = Array.isArray(X.materias) ? X.materias : []; X.programas = Array.isArray(X.programas) ? X.programas : [];
+  if(!X.v || X.v < 2){
+    for(const p of X.paralelos) if(!p.prog) p.prog = 'ing7';
+    for(const t of X.temas) if(!t.prog) t.prog = 'ing7';
+    sembrarV2(X);
+    X.v = 2;
+  }
+  X.ajustes = Object.assign({vel:0.9, pausa:3, veces:1, voz:'', tema:'auto'}, X.ajustes || {});
+  for(const p of X.paralelos){ p.horario = p.horario || []; if(!X.est[p.id]) X.est[p.id] = {}; }
+  for(const t of X.temas){ t.vocab = t.vocab || []; t.frases = t.frases || []; if(t.unidad == null) t.unidad = ''; t.notas = t.notas || ''; t.video = t.video || ''; t.en = t.en || ''; }
+  for(const m of X.materias) if(!Array.isArray(m.hicimos)) m.hicimos = T2.hicimosGenerico.slice();
+  if(!Array.isArray(X.periodos) || !X.periodos.length) X.periodos = T2.periodos.slice();
+  if(!Array.isArray(X.trimestres) || !X.trimestres.length) X.trimestres = T2.trimestres.map(t => ({...t}));
+  return X;
 }
 let E;
 function cargar(){
-  try{ E = JSON.parse(localStorage.getItem(CLAVE)); }catch(e){ E = null; }
-  if(!E || !Array.isArray(E.paralelos) || !Array.isArray(E.temas)) E = estadoInicial();
-  const base = estadoInicial();
-  E.est = E.est || {}; E.clases = E.clases || [];
-  E.ajustes = Object.assign(base.ajustes, E.ajustes || {});
-  for(const p of E.paralelos){ p.horario = p.horario || []; if(!E.est[p.id]) E.est[p.id] = {}; }
+  let crudo = null, X = null;
+  try{ crudo = localStorage.getItem(CLAVE); X = JSON.parse(crudo); }catch(e){ X = null; }
+  const migra = !X || !X.v || X.v < 2;
+  if(X && migra && crudo){ try{ if(!localStorage.getItem(CLAVE_ANTES_V2)) localStorage.setItem(CLAVE_ANTES_V2, crudo); }catch(e){} }
+  E = normalizar(X) || estadoInicial();
+  if(migra) guardar();
 }
 function guardar(){
   try{ localStorage.setItem(CLAVE, JSON.stringify(E)); return true; }
@@ -77,7 +143,19 @@ function guardar(){
 // ---------- Consultas ----------
 const parPorId = id => E.paralelos.find(p => p.id === id);
 const temaPorId = id => E.temas.find(t => t.id === id);
-const temasOrden = () => E.temas.slice().sort((a, b) => a.orden - b.orden);
+const progPorId = id => E.programas.find(p => p.id === id);
+const matPorId = id => E.materias.find(m => m.id === id);
+const matDeProg = pid => { const p = progPorId(pid); return p ? matPorId(p.materia) : null; };
+const matDePar = id => { const p = parPorId(id); return p ? matDeProg(p.prog) : null; };
+const temasProg = pid => E.temas.filter(t => t.prog === pid).sort((a, b) => a.orden - b.orden);
+const cursosProg = pid => E.paralelos.filter(p => p.prog === pid).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+function cursosDe(mid){
+  const progs = E.programas.filter(p => p.materia === mid).map(p => p.id);
+  return E.paralelos.filter(p => progs.includes(p.prog)).sort((a, b) => progs.indexOf(a.prog) - progs.indexOf(b.prog) || a.nombre.localeCompare(b.nombre, 'es'));
+}
+const programasDe = mid => E.programas.filter(p => p.materia === mid && E.paralelos.some(c => c.prog === p.id));
+const materiasActivas = () => E.materias.filter(m => cursosDe(m.id).length);
+const esIngles = t => { const m = t && matDeProg(t.prog); return !!m && m.id === 'ing'; };
 const estDe = (par, tema) => (E.est[par] && E.est[par][tema]) || '';
 const ordenClase = (a, b) => (b.fecha.localeCompare(a.fecha)) || (b.creado - a.creado);
 function clasesDe(par){ return E.clases.filter(c => c.par === par).sort(ordenClase); }
@@ -88,43 +166,112 @@ function notaProxima(par){
 }
 function ultimaClase(par){ return clasesDe(par).find(c => c.tipo === 'clase') || null; }
 function temaActual(par){
-  const enCurso = E.temas.filter(t => estDe(par, t.id) === 'curso');
+  const p = parPorId(par); if(!p) return null;
+  const enCurso = temasProg(p.prog).filter(t => estDe(par, t.id) === 'curso');
   if(!enCurso.length) return null;
   for(const c of clasesDe(par)) if(c.temaId && enCurso.some(t => t.id === c.temaId)) return temaPorId(c.temaId);
-  return enCurso.sort((a, b) => a.orden - b.orden)[0];
+  return enCurso[0];
 }
-function siguienteTema(par){ return temasOrden().find(t => !estDe(par, t.id)) || null; }
+function siguienteTema(par){ const p = parPorId(par); return p ? temasProg(p.prog).find(t => !estDe(par, t.id)) || null : null; }
 function temaSugerido(par){ const t = temaActual(par) || siguienteTema(par); return t ? t.id : ''; }
 function deberPendiente(par, excepto){
   const c = clasesDe(par).find(x => x.deber && x.id !== excepto);
   return c && !c.deberRev ? c : null;
 }
 function clasesConTema(par, tema){ return E.clases.filter(c => c.par === par && c.temaId === tema && c.tipo === 'clase').length; }
-function listos(par){ return E.temas.filter(t => estDe(par, t.id) === 'listo').length; }
+function listos(par){ const p = parPorId(par); return p ? temasProg(p.prog).filter(t => estDe(par, t.id) === 'listo').length : 0; }
+function totalTemas(par){ const p = parPorId(par); return p ? temasProg(p.prog).length : 0; }
+// Temas cuya última clase anotada quedó en «hay que repasar»
+function paraRepasar(par){
+  const vistos = new Set(), res = [];
+  for(const c of clasesDe(par)) if(c.tipo === 'clase' && c.temaId && !vistos.has(c.temaId)){
+    vistos.add(c.temaId);
+    if(c.como === 'repasar'){ const t = temaPorId(c.temaId); if(t) res.push(t); }
+  }
+  return res;
+}
 function nombrePar(id){ const p = parPorId(id); return p ? p.nombre : id; }
-function badge(id, sm){ const p = parPorId(id); return `<span class="badge${sm?' sm':''}" style="background:${p?p.color:'#888'}">${esc(p ? (sm ? p.id : p.nombre) : id)}</span>`; }
+function nombreLargo(id){ const p = parPorId(id), m = matDePar(id); return p ? (m ? m.corto + ' ' : '') + p.nombre : id; }
+function etiquetaCorta(p){ return cursosProg(p.prog).length > 1 ? p.nombre.split(' ').pop() : p.nombre; }
+function badge(id, modo){
+  const p = parPorId(id), m = p ? matDeProg(p.prog) : null;
+  const txt = !p ? id : modo === 'sm' ? etiquetaCorta(p) : modo === 'largo' ? (m ? m.corto + ' ' : '') + p.nombre : p.nombre;
+  return `<span class="badge${modo==='sm'?' sm':''}" style="background:${p?p.color:'#888'}">${esc(txt)}</span>`;
+}
 function textoEst(s){ return s === 'listo' ? 'terminado' : s === 'curso' ? 'en curso' : 'sin empezar'; }
+const comoDe = v => T2.como.find(x => x[0] === v);
 
-// Horario de hoy: [{par, hora, estado:'ahora'|'siguiente'|'pasada'|''}]
+// ---------- Horario ----------
+function clasesDelDia(dia){
+  const l = [];
+  for(const p of E.paralelos) for(const h of p.horario) if(h.dia === dia) l.push({par:p.id, hora:h.hora});
+  return l.sort((a, b) => minutos(a.hora) - minutos(b.hora));
+}
+// Une los períodos seguidos de la misma clase en un solo bloque
+function bloquesDelDia(dia){
+  const res = [];
+  for(const x of clasesDelDia(dia)){
+    const u = res[res.length - 1];
+    if(u && u.par === x.par && minutos(x.hora) - minutos(u.horas[u.horas.length-1]) <= 50) u.horas.push(x.hora);
+    else res.push({par:x.par, hora:x.hora, horas:[x.hora]});
+  }
+  return res;
+}
 function horarioHoy(){
-  const d = new Date(), dia = d.getDay(), m = d.getHours()*60 + d.getMinutes();
-  const lista = [];
-  for(const p of E.paralelos) for(const h of p.horario) if(h.dia === dia) lista.push({par:p.id, hora:h.hora});
-  lista.sort((a, b) => minutos(a.hora) - minutos(b.hora));
-  let sigMarcada = false;
+  const d = new Date(), m = d.getHours()*60 + d.getMinutes();
+  const lista = bloquesDelDia(d.getDay());
+  let sig = false;
   for(const x of lista){
-    const ini = minutos(x.hora);
-    if(m >= ini - 10 && m < ini + 45) x.estado = 'ahora';
-    else if(m >= ini + 45) x.estado = 'pasada';
-    else if(!sigMarcada){ x.estado = 'siguiente'; sigMarcada = true; }
+    const ini = minutos(x.hora), fin = minutos(x.horas[x.horas.length-1]) + 45;
+    if(m >= ini - 10 && m < fin) x.estado = 'ahora';
+    else if(m >= fin) x.estado = 'pasada';
+    else if(!sig){ x.estado = 'siguiente'; sig = true; }
     else x.estado = '';
   }
   return lista;
 }
-function parDelMomento(){
+// Registro de hoy que corresponde a un bloque del horario. Cada registro guarda la hora de su clase;
+// los que no la tienen se reparten, en orden, entre los bloques de ese curso que quedan libres.
+function registroDeBloque(x){
+  const hoy = E.clases.filter(c => c.par === x.par && c.fecha === hoyISO()).sort((a, b) => a.creado - b.creado);
+  const exacto = hoy.find(c => c.hora === x.hora); if(exacto) return exacto;
+  const bloques = bloquesDelDia(new Date().getDay()).filter(b => b.par === x.par);
+  const sinHora = hoy.filter(c => !c.hora || !bloques.some(b => b.hora === c.hora));
+  const libres = bloques.filter(b => !hoy.some(c => c.hora === b.hora));
+  const i = libres.findIndex(b => b.hora === x.hora);
+  return i >= 0 ? sinHora[i] || null : null;
+}
+// Bloques de hoy que ya empezaron (o empiezan en 10 minutos)
+function bloquesEmpezados(mid){
   const m = new Date().getHours()*60 + new Date().getMinutes();
-  const hoy = horarioHoy().filter(x => minutos(x.hora) <= m + 10);
-  return hoy.length ? hoy[hoy.length-1].par : null;
+  return horarioHoy().filter(x => minutos(x.hora) <= m + 10 && (!mid || (matDePar(x.par) || {}).id === mid));
+}
+// La clase que conviene anotar ahora: la última que ya empezó hoy y que aún no se anota
+function bloqueDelMomento(mid){
+  const hoy = bloquesEmpezados(mid);
+  if(!hoy.length) return null;
+  const sin = hoy.filter(x => !registroDeBloque(x));
+  return (sin.length ? sin : hoy)[(sin.length ? sin : hoy).length - 1];
+}
+// Hora de la clase de hoy de un curso que todavía no tiene registro (para guardarla con la clase)
+function horaParaHoy(par){
+  const sin = bloquesEmpezados().filter(x => x.par === par && !registroDeBloque(x));
+  return sin.length ? sin[sin.length - 1].hora : '';
+}
+function proximoDiaConClases(){
+  const hoy = new Date().getDay();
+  for(let k = 1; k <= 7; k++){ const dia = (hoy + k) % 7; if(clasesDelDia(dia).length) return {k, dia}; }
+  return null;
+}
+function trimestreActual(){
+  const h = hoyISO(), i = E.trimestres.findIndex(t => t.ini && t.fin && t.ini <= h && h <= t.fin);
+  return i < 0 ? null : {n:i + 1, ini:E.trimestres[i].ini, fin:E.trimestres[i].fin};
+}
+function lineaTrimestre(){
+  const t = trimestreActual(); if(!t) return '';
+  const dias = Math.round((aFecha(t.fin) - aFecha(hoyISO())) / 86400000);
+  const sem = Math.ceil((dias + 1) / 7);
+  return `${ORD(t.n)} trimestre · ${sem <= 1 ? 'última semana' : 'quedan ' + sem + ' semanas'} (termina el ${aFecha(t.fin).getDate()} ${MESES_C[aFecha(t.fin).getMonth()]})`;
 }
 
 // ---------- Fotos (IndexedDB) ----------
@@ -178,7 +325,7 @@ async function limpiarFotos(ids){
   for(const id of ids) if(!usadas.has(id)){ await FDB.del(id).catch(() => {}); if(URLS[id]){ URL.revokeObjectURL(URLS[id]); delete URLS[id]; } }
 }
 
-// ---------- Voz ----------
+// ---------- Voz (Inglés) ----------
 const VOZ = {lista:[], elegida:null, cargada:!HAY_VOZ};
 function cargarVoces(){
   if(!HAY_VOZ) return;
@@ -194,12 +341,6 @@ function elegirVoz(){
     || VOZ.lista.find(v => /en[-_]US/i.test(v.lang) && /google/i.test(v.name))
     || VOZ.lista.find(v => /en[-_]US/i.test(v.lang))
     || VOZ.lista[0] || null;
-}
-if(HAY_VOZ){
-  cargarVoces();
-  speechSynthesis.addEventListener ? speechSynthesis.addEventListener('voiceschanged', () => { const antes = VOZ.lista.length; cargarVoces(); if(!antes && U.tab === 'inicio' && !pila.length) render(); })
-    : (speechSynthesis.onvoiceschanged = cargarVoces);
-  setTimeout(() => { if(!VOZ.cargada){ VOZ.cargada = true; if(U.tab === 'inicio' && !pila.length) render(); } }, 2500);
 }
 function hablar(txt, op = {}){
   if(!HAY_VOZ){ toast('Este navegador no tiene voz. Usa Chrome.'); if(op.fin) op.fin(); return; }
@@ -253,6 +394,7 @@ window.addEventListener('popstate', e => {
 function cabecera(titulo, extra = ''){
   return `<header class="hoja-cab"><button class="icon-btn" data-act="cerrar" aria-label="Cerrar">${IC.x}</button><h2>${titulo}</h2>${extra}</header>`;
 }
+const hojaCon = clave => $$('#capas .hoja').filter(x => x.dataset[clave]).pop();
 function confirmar(titulo, texto, ok = 'Sí', peligro = false){
   return new Promise(res => {
     let r = false;
@@ -266,6 +408,22 @@ function confirmar(titulo, texto, ok = 'Sí', peligro = false){
     });
   });
 }
+// Diálogo con campos de texto. campos: [{k, label, v, ph, max, lista:[opciones]}]
+function pedirDatos(titulo, campos, ok = 'Guardar', nota = ''){
+  return new Promise(res => {
+    let r = null;
+    const d = abrirCapa(`<div class="dlg" role="dialog" aria-modal="true"><h3>${esc(titulo)}</h3>${nota ? `<p class="peq muted">${nota}</p>` : ''}
+      ${campos.map(c => `<div class="campo"><label for="pd_${c.k}">${esc(c.label)}</label><input type="text" id="pd_${c.k}" value="${esc(c.v || '')}" placeholder="${esc(c.ph || '')}" ${c.max ? `maxlength="${c.max}"` : ''} ${c.lista ? `list="pdl_${c.k}"` : ''} autocomplete="off">
+        ${c.lista ? `<datalist id="pdl_${c.k}">${c.lista.map(o => `<option value="${esc(o)}">`).join('')}</datalist>` : ''}</div>`).join('')}
+      <div class="fila"><button class="btn ghost" data-r="0">Cancelar</button><button class="btn" data-r="1">${esc(ok)}</button></div></div>`,
+      {cls:'dlg-fondo', alCerrar:() => res(r)});
+    d.addEventListener('click', e => {
+      const b = e.target.closest('[data-r]');
+      if(b){ if(b.dataset.r === '1'){ r = {}; for(const c of campos) r[c.k] = ($('#pd_' + c.k, d).value || '').trim(); } cerrarCapa(); }
+      else if(e.target === d) cerrarCapa();
+    });
+  });
+}
 let tToast;
 function toast(msg){
   let t = $('#toast');
@@ -275,113 +433,234 @@ function toast(msg){
 }
 
 // ---------- Vistas principales ----------
-const U = {tab:'inicio', avVista:'mapa', diarioPar:'todos', q:''};
+// tab: 'hoy' o el id de una asignatura. seg: sección dentro de cada asignatura.
+const U = {tab:'hoy', seg:{}, prog:{}, diarioPar:{}, abiertas:{}, q:''};
+const segDe = mid => U.seg[mid] || 'cursos';
 
 function render(){
+  if(U.tab !== 'hoy' && !materiasActivas().some(m => m.id === U.tab)) U.tab = 'hoy';
+  const m = U.tab === 'hoy' ? null : matPorId(U.tab);
+  document.documentElement.style.setProperty('--mcol', m ? m.color : COLOR_HOY);
   const app = $('#app');
-  app.innerHTML = U.tab === 'inicio' ? vInicio() : U.tab === 'avance' ? vAvance() : U.tab === 'temas' ? vTemas() : vFrases();
-  $$('.nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === U.tab));
-  $('#fab').hidden = !(U.tab === 'inicio' || U.tab === 'avance');
+  app.innerHTML = m ? vMateria(m) : vHoy();
+  pintarNav();
+  const seg = m ? segDe(m.id) : '';
+  $('#fab').hidden = !(!m || seg === 'cursos' || seg === 'diario');
   cargarFotos(app);
 }
+function pintarNav(){
+  const ms = materiasActivas();
+  const visibles = ms.length > 4 ? ms.slice(0, 3) : ms, extra = ms.length > 4 ? ms.slice(3) : [];
+  const items = [{id:'hoy', nombre:'Hoy', ico:'hoy', color:COLOR_HOY}].concat(visibles.map(m => ({id:m.id, nombre:m.corto, ico:m.ico, color:m.color})));
+  let h = items.map(it => `<button data-act="tab" data-tab="${esc(it.id)}" class="${U.tab===it.id?'on':''}" style="--c:${it.color}" ${U.tab===it.id?'aria-current="page"':''}><span class="ni">${navIco(it.ico)}</span><span class="lb">${esc(it.nombre)}</span></button>`).join('');
+  if(extra.length) h += `<button data-act="mas" class="${extra.some(m => m.id === U.tab)?'on':''}"><span class="ni">${NAVI.mas}</span><span class="lb">Más</span></button>`;
+  const nav = $('.nav-in');
+  nav.style.gridTemplateColumns = `repeat(${items.length + (extra.length ? 1 : 0)},1fr)`;
+  nav.innerHTML = h;
+}
 
-function vInicio(){
-  let h = `<div class="top"><div><h1>Diario de Inglés</h1><div class="sub">${esc(fLarga(hoyISO()))}</div></div>
-    <button class="icon-btn" data-act="ajustes" aria-label="Ajustes">${IC.engr}</button></div>`;
-
+function avisoCopia(){
   const dc = haceDias(E.ultCopia);
   if(E.clases.length >= 3 && (dc === null || dc >= 7))
-    h += `<div class="aviso warn"><div>💾 ${dc === null ? 'Aún no guardas una copia de tu diario.' : 'Tu última copia es de hace ' + dc + ' días.'} Si se borran los datos del navegador, la copia es lo que te salva.</div>
+    return `<div class="aviso warn"><div>💾 ${dc === null ? 'Aún no guardas una copia de tu diario.' : 'Tu última copia es de hace ' + dc + ' días.'} Si se borran los datos del navegador, la copia es lo que te salva.</div>
       <div class="fila"><button class="btn sm" data-act="copia" data-fotos="1">Guardar copia ahora</button></div></div>`;
+  return '';
+}
 
-  if(HAY_VOZ && VOZ.cargada && !VOZ.lista.length)
-    h += `<div class="aviso warn"><div>🔇 Tu celular no tiene una voz en inglés, así que los botones 🔊 no van a sonar bien. En los Ajustes del celular busca «Salida de texto a voz» e instala el idioma <b>Inglés (Estados Unidos)</b>.</div></div>`;
-
+function vHoy(){
+  let h = `<div class="top"><div><h1>Diario de Clases</h1><div class="sub">${esc(fLarga(hoyISO()))}</div></div>
+    <button class="icon-btn" data-act="ajustes" aria-label="Ajustes">${IC.engr}</button></div>`;
+  h += avisoCopia();
+  const tri = lineaTrimestre();
+  if(tri) h += `<div class="tri">📅 ${esc(tri)}</div>`;
+  const algun = E.paralelos.some(p => p.horario.length);
   const hh = horarioHoy();
-  const algunHorario = E.paralelos.some(p => p.horario.length);
-  if(hh.length){
-    h += `<section class="card"><h3>Hoy te toca</h3><div class="hoy-lista">` + hh.map(x =>
-      `<div class="hoy-item ${x.estado==='pasada'?'pasada':''}"><span class="hora num">${esc(x.hora)}</span>${badge(x.par)}
-        ${x.estado==='ahora' ? '<span class="tag">Ahora</span>' : x.estado==='siguiente' ? '<span class="tag" style="background:var(--muted)">Siguiente</span>' : ''}</div>`).join('') + `</div></section>`;
-  } else if(!algunHorario){
-    h += `<div class="aviso"><div>🕒 Agrega tu horario de Inglés y la app te dirá qué paralelo te toca y lo dejará elegido al anotar.</div>
-      <div class="fila"><button class="btn sm soft" data-act="ajustes">Agregar horario</button></div></div>`;
+  if(!algun){
+    h += `<div class="aviso"><div>🕒 Copia tu horario en la app. Así cada día te dice qué clase te toca y, al anotar, la deja elegida.</div>
+      <div class="fila"><button class="btn sm soft" data-act="horario">Llenar mi horario</button></div></div>`;
   }
+  if(hh.length){
+    h += `<section class="card"><h3>Hoy te toca</h3><div class="hoy-lista">${hh.map(x => filaHoy(x)).join('')}</div>
+      <div class="peq muted">Al terminar cada clase, tócala para anotar qué diste.</div></section>`;
+  } else if(algun){
+    const pd = proximoDiaConClases();
+    h += `<section class="card"><h3>Hoy no tienes clases en el horario</h3>${pd ? `<div class="peq muted">${pd.k === 1 ? 'Mañana' : 'El ' + DIAS[pd.dia]} te toca:</div>
+      <div class="hoy-lista">${bloquesDelDia(pd.dia).map(x => filaHoy(x, true)).join('')}</div>` : ''}</section>`;
+  }
+  h += pendientesHTML();
+  h += `<h3 class="sec-tit">Por asignatura</h3>`;
+  for(const m of materiasActivas()) h += filaMateria(m);
+  h += `<button class="btn ghost full" data-act="resumen" data-m="">📤 Enviar resumen de todas las asignaturas</button>`;
+  return h;
+}
+function filaHoy(x, futuro){
+  const p = parPorId(x.par); if(!p) return '';
+  const m = matDePar(x.par);
+  const hecha = !futuro && registroDeBloque(x);
+  const act = temaActual(x.par), sig = siguienteTema(x.par);
+  const tema = act ? 'Va en: ' + act.es : sig ? 'Próximo tema: ' + sig.es : 'Terminó la lista de temas';
+  let tag = '';
+  if(!futuro){
+    if(hecha) tag = '<span class="tag ok">✓ Anotada</span>';
+    else if(x.estado === 'ahora') tag = '<span class="tag">Ahora</span>';
+    else if(x.estado === 'siguiente') tag = '<span class="tag gris">Siguiente</span>';
+    else if(x.estado === 'pasada') tag = '<span class="tag warn">Falta anotar</span>';
+  }
+  const horas = x.horas.length > 1 ? `${esc(x.hora)}<small>${x.horas.length} períodos</small>` : esc(x.hora);
+  const accion = futuro ? `data-act="tab" data-tab="${m ? esc(m.id) : 'hoy'}"` : hecha ? `data-act="editarClase" data-id="${hecha.id}"` : `data-act="anotar" data-par="${esc(p.id)}" data-hora="${esc(x.hora)}"`;
+  return `<button class="hoy-fila" ${accion}>
+    <span class="hora num">${horas}</span>
+    <span class="hoy-tx"><span class="hoy-cab">${m ? `<span>${esc(m.icono)} ${esc(m.corto)}</span>` : ''}${badge(p.id)}</span><span class="hoy-tema">${esc(tema)}</span></span>
+    ${tag}</button>`;
+}
+function pendientesHTML(){
+  const hoyPars = horarioHoy().map(x => x.par);
+  const items = [];
+  for(const p of E.paralelos){
+    const np = notaProxima(p.id);
+    if(np && hoyPars.includes(p.id)) items.push([0, `<div class="pend info">${badge(p.id, 'largo')}<span><b>Para hoy:</b> ${esc(np)}</span></div>`]);
+    const d = deberPendiente(p.id);
+    if(d) items.push([hoyPars.includes(p.id) ? 1 : 2, `<button class="pend" data-act="revisarDeber" data-id="${d.id}">${badge(p.id, 'largo')}<span><b>Deber por revisar:</b> ${esc(d.deber)} <span class="muted">(${esc(fCorta(d.fecha))})</span></span><span class="pend-ok">✓</span></button>`]);
+  }
+  if(!items.length) return '';
+  items.sort((a, b) => a[0] - b[0]);
+  return `<section class="card"><h3>Pendientes</h3><div class="pend-lista">${items.slice(0, 8).map(x => x[1]).join('')}</div>
+    ${items.some(x => x[0]) ? '<div class="peq muted">Toca un deber cuando ya lo revisaste.</div>' : ''}</section>`;
+}
+function filaMateria(m){
+  const cs = cursosDe(m.id);
+  return `<button class="mat-fila" data-act="tab" data-tab="${esc(m.id)}" style="--c:${m.color}">
+    <span class="mat-ico">${esc(m.icono)}</span>
+    <span class="mat-tx"><b>${esc(m.nombre)}</b>${cs.map(p => {
+      const a = temaActual(p.id) || siguienteTema(p.id);
+      return `<span class="mat-curso">${badge(p.id)}<span class="mc-tema">${esc(a ? a.es : 'Terminó la lista')}</span><span class="mc-num num">${listos(p.id)}/${totalTemas(p.id)}</span></span>`;
+    }).join('')}</span><span class="chev">›</span></button>`;
+}
 
-  // Aviso de paralelos desparejos
-  if(E.paralelos.length > 1 && E.clases.length){
-    const cuenta = E.paralelos.map(p => ({p, n:listos(p.id)})).sort((a, b) => b.n - a.n);
+function vMateria(m){
+  const cs = cursosDe(m.id), seg = segDe(m.id);
+  let h = `<div class="top"><div><h1>${esc(m.icono)} ${esc(m.nombre)}</h1><div class="sub">${cs.map(p => esc(p.nombre)).join(' · ')}</div></div>
+    <button class="icon-btn" data-act="ajustes" aria-label="Ajustes">${IC.engr}</button></div>`;
+  const segs = [['cursos','Cursos'],['temas','Temas'],['diario','Diario']].concat(m.id === 'ing' ? [['frases','Frases']] : []);
+  h += `<div class="seg" role="tablist">${segs.map(([v, n]) => `<button role="tab" aria-selected="${seg===v}" class="${seg===v?'on':''}" data-act="seg" data-v="${v}">${n}</button>`).join('')}</div>`;
+  if(seg === 'temas') h += vTemas(m);
+  else if(seg === 'diario') h += vDiario(m, cs);
+  else if(seg === 'frases' && m.id === 'ing') h += vFrases();
+  else h += vCursos(m, cs);
+  return h;
+}
+function vCursos(m, cs){
+  let h = '';
+  if(m.id === 'ing' && HAY_VOZ && VOZ.cargada && !VOZ.lista.length)
+    h += `<div class="aviso warn"><div>🔇 Tu celular no tiene una voz en inglés, así que los botones 🔊 no van a sonar bien. En los Ajustes del celular busca «Salida de texto a voz» e instala el idioma <b>Inglés (Estados Unidos)</b>.</div></div>`;
+  const tri = lineaTrimestre();
+  if(tri) h += `<div class="tri">📅 ${esc(tri)}</div>`;
+  // Paralelos del mismo grado que van desparejos
+  for(const pr of programasDe(m.id)){
+    const cc = cursosProg(pr.id);
+    if(cc.length < 2 || !E.clases.some(c => cc.some(p => p.id === c.par))) continue;
+    const cuenta = cc.map(p => ({p, n:listos(p.id)})).sort((a, b) => b.n - a.n);
     const dif = cuenta[0].n - cuenta[cuenta.length-1].n;
     if(dif >= 1){
       const atras = cuenta.filter(x => x.n === cuenta[cuenta.length-1].n).map(x => x.p.nombre).join(' y ');
-      h += `<div class="aviso"><div>⚖️ <b>${esc(atras)}</b> ${atras.includes(' y ')?'van':'va'} ${dif} ${dif===1?'tema':'temas'} detrás de <b>${esc(cuenta[0].p.nombre)}</b>. Míralo en Avance → Mapa de temas.</div></div>`;
+      h += `<div class="aviso"><div>⚖️ <b>${esc(atras)}</b> ${atras.includes(' y ')?'van':'va'} ${plural(dif, 'tema', 'temas')} detrás de <b>${esc(cuenta[0].p.nombre)}</b>. Míralo en Temas.</div></div>`;
     }
   }
-
-  for(const p of E.paralelos) h += tarjetaPar(p);
+  for(const p of cs) h += tarjetaPar(p);
+  h += `<button class="btn ghost full" data-act="resumen" data-m="${esc(m.id)}">📤 Enviar resumen de ${esc(m.corto)}</button>`;
   return h;
 }
-
 function tarjetaPar(p){
   const ult = ultimoRegistro(p.id), ultC = ultimaClase(p.id);
   const act = temaActual(p.id), sig = siguienteTema(p.id);
-  const tot = E.temas.length, ls = listos(p.id), nCl = E.clases.filter(c => c.par === p.id && c.tipo === 'clase').length;
-  const pend = deberPendiente(p.id);
+  const tot = totalTemas(p.id), ls = listos(p.id), nCl = E.clases.filter(c => c.par === p.id && c.tipo === 'clase').length;
+  const pend = deberPendiente(p.id), rep = paraRepasar(p.id);
+  const sinNada = !nCl && !ls && !act;
   let tema;
-  if(act) tema = `<div class="par-tema"><span class="ico">${esc(act.icono)}</span><div><b>${esc(act.es)}</b><span>En curso · ${clasesConTema(p.id, act.id)} ${clasesConTema(p.id, act.id)===1?'clase':'clases'}</span></div></div>`;
+  if(act) tema = `<div class="par-tema"><span class="ico">${esc(act.icono)}</span><div><b>${esc(act.es)}</b><span>En curso · ${plural(clasesConTema(p.id, act.id), 'clase', 'clases')}</span></div></div>`;
   else if(sig) tema = `<div class="par-tema"><span class="ico">${esc(sig.icono)}</span><div><b>Próximo tema: ${esc(sig.es)}</b><span>Todavía no empieza</span></div></div>`;
   else tema = `<div class="par-tema"><span class="ico">🎉</span><div><b>Terminó todos los temas</b></div></div>`;
   const temaBtn = act || sig;
   return `<section class="par">
     <div class="par-head">${badge(p.id)}<div class="ult">${ult ? 'Última clase<br><b>' + esc(fCorta((ultC || ult).fecha)) + '</b>' : 'Sin clases<br>anotadas'}</div></div>
     <div class="par-body">${tema}
+      ${sinNada && tot ? `<button class="btn sm soft" data-act="voyAqui" data-prog="${esc(p.prog)}" data-par="${esc(p.id)}">📍 ¿En qué tema vas? Márcalo en un toque</button>` : ''}
       ${notaProxima(p.id) ? `<div class="nota"><b>Para la próxima:</b> ${esc(notaProxima(p.id))}</div>` : ''}
-      ${pend ? `<div class="nota deber"><b>Deber por revisar:</b> ${esc(pend.deber)} <span class="muted">(${esc(fCorta(pend.fecha))})</span></div>` : ''}
+      ${pend ? `<button class="nota deber" data-act="revisarDeber" data-id="${pend.id}"><b>Deber por revisar:</b> ${esc(pend.deber)} <span class="muted">(${esc(fCorta(pend.fecha))})</span></button>` : ''}
+      ${rep.length ? `<div class="nota repasar"><b>🔁 Para repasar:</b> ${rep.map(t => esc(t.es)).join(', ')}</div>` : ''}
       <div class="barra"><i style="width:${tot ? Math.round(ls/tot*100) : 0}%;background:${p.color}"></i></div>
-      <div class="par-pie"><span>${ls} de ${tot} temas terminados</span><span>${nCl} ${nCl===1?'clase':'clases'}</span></div>
+      <div class="par-pie"><span>${ls} de ${tot} temas terminados${tot - ls > 0 ? ' · faltan ' + (tot - ls) : ''}</span><span>${plural(nCl, 'clase', 'clases')}</span></div>
     </div>
     <div class="par-acc">
-      <button data-act="anotar" data-par="${p.id}">Anotar clase</button>
+      <button data-act="anotar" data-par="${esc(p.id)}">Anotar clase</button>
       ${temaBtn ? `<button data-act="abrirTema" data-id="${temaBtn.id}">Ver tema</button>` : ''}
-      <button data-act="verDiario" data-par="${p.id}">Diario</button>
+      <button data-act="verDiario" data-par="${esc(p.id)}">Diario</button>
     </div></section>`;
 }
 
-function vAvance(){
-  let h = `<div class="top"><div><h1>Avance</h1><div class="sub">Qué temas dio cada paralelo y cada clase anotada</div></div></div>
-    <div class="seg" role="tablist"><button class="${U.avVista==='mapa'?'on':''}" data-act="avVista" data-v="mapa">Mapa de temas</button><button class="${U.avVista==='diario'?'on':''}" data-act="avVista" data-v="diario">Diario de clases</button></div>`;
-  if(U.avVista === 'mapa'){
-    const cols = `grid-template-columns:1fr repeat(${E.paralelos.length}, 54px)`;
-    h += `<div class="mapa"><div class="mapa-fila cab" style="${cols}"><span style="padding-left:12px">Tema</span>${E.paralelos.map(p => `<span class="celda" style="border-left:none">${badge(p.id, true)}</span>`).join('')}</div>`;
-    for(const t of temasOrden()){
+// Mapa de temas: filas = temas (agrupados por unidad), columnas = paralelos
+function progElegido(m){
+  const progs = programasDe(m.id);
+  let pid = U.prog[m.id];
+  if(!progs.some(p => p.id === pid)) pid = progs[0] ? progs[0].id : null;
+  U.prog[m.id] = pid;
+  return pid;
+}
+function gruposDe(temas){
+  const g = [];
+  for(const t of temas){ const u = t.unidad || ''; const ult = g[g.length - 1]; if(ult && ult.u === u) ult.temas.push(t); else g.push({u, temas:[t]}); }
+  return g;
+}
+function vTemas(m){
+  const progs = programasDe(m.id), pid = progElegido(m);
+  if(!pid) return '<div class="vacio">Esta asignatura no tiene cursos. Agrégalos en Ajustes.</div>';
+  let h = '';
+  if(progs.length > 1) h += `<div class="chips">${progs.map(p => `<button class="chip ${p.id===pid?'on':''}" data-act="prog" data-v="${esc(p.id)}">${esc(m.corto)} ${esc(p.nombre)}</button>`).join('')}</div>`;
+  const cc = cursosProg(pid), temas = temasProg(pid);
+  const cols = `grid-template-columns:1fr repeat(${cc.length}, ${cc.length > 1 ? 50 : 66}px)`;
+  h += `<div class="mapa"><div class="mapa-fila cab" style="${cols}"><span style="padding-left:12px">Tema</span>${cc.map(p => `<span class="celda" style="border-left:none">${badge(p.id, 'sm')}</span>`).join('')}</div>`;
+  for(const g of gruposDe(temas)){
+    const clave = pid + '|' + g.u;
+    const completo = g.temas.every(t => cc.every(p => estDe(p.id, t.id) === 'listo'));
+    const abierto = g.u ? (U.abiertas[clave] ?? !completo) : true;
+    if(g.u) h += `<button class="mapa-fila uni" style="${cols}" data-act="uni" data-k="${esc(clave)}" aria-expanded="${abierto}"><span class="uni-n"><span class="flecha">${abierto ? '▾' : '▸'}</span>${esc(g.u)}</span>${cc.map(p => `<span class="celda num">${g.temas.filter(t => estDe(p.id, t.id) === 'listo').length}/${g.temas.length}</span>`).join('')}</button>`;
+    if(!abierto) continue;
+    for(const t of g.temas){
       h += `<div class="mapa-fila" style="${cols}"><button class="mapa-tema" data-act="abrirTema" data-id="${t.id}"><span class="ico">${esc(t.icono)}</span><span class="n">${esc(t.es)}</span></button>` +
-        E.paralelos.map(p => { const s = estDe(p.id, t.id); return `<button class="celda" data-act="ciclo" data-par="${p.id}" data-tema="${t.id}" aria-label="${esc(p.nombre)}: ${textoEst(s)}"><span class="est ${s}" style="color:${p.color}"></span></button>`; }).join('') + `</div>`;
+        cc.map(p => { const s = estDe(p.id, t.id); return `<button class="celda" data-act="ciclo" data-par="${esc(p.id)}" data-tema="${t.id}" aria-label="${esc(p.nombre)}: ${textoEst(s)}"><span class="est ${s}" style="color:${p.color}"></span></button>`; }).join('') + `</div>`;
     }
-    h += `</div><div class="leyenda"><span><span class="est"></span>Sin empezar</span><span><span class="est curso"></span>En curso</span><span><span class="est listo"></span>Terminado</span></div>
-      <div class="peq muted">Se marca solo al anotar clases. Si necesitas corregir, toca el círculo para cambiarlo.</div>
-      <button class="btn ghost full" data-act="resumen">📤 Enviar resumen del avance</button>`;
-  } else {
-    h += `<div class="chips"><button class="chip ${U.diarioPar==='todos'?'on':''}" data-act="diarioPar" data-par="todos">Todos</button>` +
-      E.paralelos.map(p => `<button class="chip par-chip ${U.diarioPar===p.id?'on':''}" data-act="diarioPar" data-par="${p.id}"><span class="pt" style="background:${p.color}"></span>${esc(p.nombre)}</button>`).join('') + `</div>`;
-    const lista = E.clases.filter(c => U.diarioPar === 'todos' || c.par === U.diarioPar).sort(ordenClase);
-    if(!lista.length) h += `<div class="vacio">Todavía no hay clases anotadas${U.diarioPar!=='todos' ? ' en ' + esc(nombrePar(U.diarioPar)) : ''}.<br>Toca <b>＋ Anotar clase</b> al terminar cada clase.</div>`;
-    let mes = '';
-    for(const c of lista){
-      const m = c.fecha.slice(0, 7);
-      if(m !== mes){ mes = m; const d = aFecha(c.fecha); h += `<div class="mes-tit">${MESES[d.getMonth()]} ${d.getFullYear()}</div>`; }
-      h += registroHTML(c);
-    }
+  }
+  if(!temas.length) h += `<div class="vacio">Todavía no hay temas. Agrega el primero.</div>`;
+  h += `</div><div class="leyenda"><span><span class="est"></span>Sin empezar</span><span><span class="est curso"></span>En curso</span><span><span class="est listo"></span>Terminado</span></div>
+    <div class="peq muted">Se marca solo al anotar clases. Para corregir, toca el círculo. Toca el nombre del tema para ver sus notas${m.id === 'ing' ? ', vocabulario y audio' : ''}.</div>
+    <div class="fila2"><button class="btn ghost" data-act="voyAqui" data-prog="${esc(pid)}">📍 Marcar avance</button><button class="btn ghost" data-act="editarTema" data-prog="${esc(pid)}">＋ Agregar tema</button></div>`;
+  return h;
+}
+function vDiario(m, cs){
+  const sel = cs.some(p => p.id === U.diarioPar[m.id]) ? U.diarioPar[m.id] : 'todos';
+  let h = '';
+  if(cs.length > 1) h += `<div class="chips"><button class="chip ${sel==='todos'?'on':''}" data-act="diarioPar" data-par="todos">Todos</button>` +
+    cs.map(p => `<button class="chip par-chip ${sel===p.id?'on':''}" data-act="diarioPar" data-par="${esc(p.id)}"><span class="pt" style="background:${p.color}"></span>${esc(p.nombre)}</button>`).join('') + `</div>`;
+  const ids = new Set(cs.map(p => p.id));
+  const lista = E.clases.filter(c => ids.has(c.par) && (sel === 'todos' || c.par === sel)).sort(ordenClase);
+  if(!lista.length) h += `<div class="vacio">Todavía no hay clases anotadas${sel !== 'todos' ? ' en ' + esc(nombrePar(sel)) : ''}.<br>Toca <b>＋ Anotar clase</b> al terminar cada clase.</div>`;
+  let mes = '';
+  for(const c of lista){
+    const mm = c.fecha.slice(0, 7);
+    if(mm !== mes){ mes = mm; const d = aFecha(c.fecha); h += `<div class="mes-tit">${MESES[d.getMonth()]} ${d.getFullYear()}</div>`; }
+    h += registroHTML(c);
   }
   return h;
 }
-
 function registroHTML(c){
   const t = c.temaId ? temaPorId(c.temaId) : null;
   const titulo = c.tipo === 'sin' ? `No hubo clase${c.motivo ? ' · ' + esc(c.motivo) : ''}` : t ? `${esc(t.icono)} ${esc(t.es)}` : (c.temaId ? '(tema borrado)' : 'Clase sin tema');
   const chips = (c.hicimos || []).map(x => `<span>${esc(x)}</span>`).join('');
-  const extra = [c.deber ? `<span class="${c.deberRev?'ok':'d'}">${c.deberRev?'✓ ':''}Deber: ${esc(c.deber)}</span>` : '', (c.fotos||[]).length ? `<span>📷 ${c.fotos.length}</span>` : ''].join('');
+  const co = comoDe(c.como);
+  const extra = [co ? `<span class="${c.como==='repasar'?'d':c.como==='bien'?'ok':''}">${co[1]} ${esc(co[2])}</span>` : '',
+    c.deber ? `<span class="${c.deberRev?'ok':'d'}">${c.deberRev?'✓ ':''}Deber: ${esc(c.deber)}</span>` : '', (c.fotos||[]).length ? `<span>📷 ${c.fotos.length}</span>` : ''].join('');
   return `<button class="reg ${c.tipo==='sin'?'sin':''}" data-act="editarClase" data-id="${c.id}">
-    <div class="reg-cab">${badge(c.par, true)}<span class="f">${esc(fCorta(c.fecha))}</span></div>
+    <div class="reg-cab">${badge(c.par, 'sm')}<span class="f">${esc(fCorta(c.fecha))}</span></div>
     <div class="t">${titulo}</div>
     ${chips ? `<div class="mini-chips">${chips}</div>` : ''}
     ${c.resumen ? `<div class="r">${esc(c.resumen)}</div>` : ''}
@@ -389,28 +668,14 @@ function registroHTML(c){
     ${extra ? `<div class="mini-chips">${extra}</div>` : ''}</button>`;
 }
 
-function vTemas(){
-  let h = `<div class="top"><div><h1>Temas</h1><div class="sub">Vocabulario con audio y pronunciación para cada clase</div></div></div>`;
-  for(const t of temasOrden()){
-    h += `<button class="tema-item" data-act="abrirTema" data-id="${t.id}"><span class="ico">${esc(t.icono)}</span>
-      <span class="tx"><b>${esc(t.es)}</b><span class="en">${esc(t.en)} · ${t.vocab.length} palabras</span></span>
-      <span class="dots">${E.paralelos.map(p => `<span class="est ${estDe(p.id, t.id)}" style="color:${p.color}" title="${esc(p.nombre)}"></span>`).join('')}</span></button>`;
-  }
-  h += `<button class="btn ghost full" data-act="editarTema">＋ Agregar un tema propio</button>
-    <div class="peq muted" style="text-align:center">Los temas vienen como ruta sugerida. Puedes editarlos, cambiarles el orden o agregar los tuyos.</div>`;
-  return h;
-}
-
 function palabraHTML(p, origen){
   return `<div class="palabra"><div class="txt">${origen ? `<div class="origen">${esc(origen)}</div>` : ''}<div class="en">${esc(p.en)}</div>${p.fig ? `<div class="fig">${esc(p.fig)}</div>` : ''}<div class="es">${esc(p.es)}</div></div>
     <button class="parla" data-act="hablar" data-t="${esc(p.say || p.en)}" aria-label="Escuchar ${esc(p.en)}">${IC.parla}</button></div>`;
 }
-
 function vFrases(){
-  let h = `<div class="top"><div><h1>Frases del aula</h1><div class="sub">Lo que dices en clase, con audio</div></div></div>
+  return `<div class="sub muted" style="margin:-4px 2px 0">Lo que dices en clase, con audio</div>
     <label class="buscar">${IC.lupa}<input type="search" id="qBuscar" placeholder="¿Cómo se dice…? (español o inglés)" value="${esc(U.q)}" autocomplete="off"></label>
     <div id="resBuscar">${resultadosBusqueda()}</div>`;
-  return h;
 }
 function resultadosBusqueda(){
   const q = norm(U.q);
@@ -423,7 +688,7 @@ function resultadosBusqueda(){
   }
   const res = [];
   for(const g of C.aula) for(const a of g.items){ const p = pal(a); if(norm(p.en).includes(q) || norm(p.es).includes(q)) res.push([p, 'Aula · ' + g.grupo]); }
-  for(const t of temasOrden()) for(const p of t.vocab.concat(t.frases)) if(norm(p.en).includes(q) || norm(p.es).includes(q)) res.push([p, t.icono + ' ' + t.es]);
+  for(const t of E.temas.filter(esIngles).sort((a, b) => a.orden - b.orden)) for(const p of t.vocab.concat(t.frases)) if(norm(p.en).includes(q) || norm(p.es).includes(q)) res.push([p, t.icono + ' ' + t.es]);
   if(!res.length){
     const enc = encodeURIComponent(U.q.trim());
     return `<div class="card"><div>No está en la app. Con internet puedes buscarlo en el traductor:</div>
@@ -431,7 +696,7 @@ function resultadosBusqueda(){
       <a class="btn sm ghost" href="https://translate.google.com/?sl=en&tl=es&text=${enc}&op=translate" target="_blank" rel="noopener">Inglés → Español</a></div>
       <div class="peq muted">Si la palabra te sirve, agrégala a un tema (Temas → el tema → ✎ Editar).</div></div>`;
   }
-  return `<div class="card" style="gap:0"><div class="peq muted" style="padding-bottom:4px">${res.length} ${res.length===1?'resultado':'resultados'}</div>${res.slice(0, 60).map(r => palabraHTML(r[0], r[1])).join('')}</div>`;
+  return `<div class="card" style="gap:0"><div class="peq muted" style="padding-bottom:4px">${plural(res.length, 'resultado', 'resultados')}</div>${res.slice(0, 60).map(r => palabraHTML(r[0], r[1])).join('')}</div>`;
 }
 
 // ---------- Tema ----------
@@ -443,37 +708,44 @@ function abrirTema(id){
 }
 function pintarTema(d){
   const t = temaPorId(d.dataset.tema); if(!t){ cerrarCapa(); return; }
-  const estados = E.paralelos.map(p => `<span class="chip par-chip" style="pointer-events:none"><span class="pt" style="background:${p.color}"></span>${esc(p.nombre)}: ${textoEst(estDe(p.id, t.id))}</span>`).join('');
+  const ing = esIngles(t), cc = cursosProg(t.prog);
+  const estados = cc.map(p => `<span class="chip par-chip" style="pointer-events:none"><span class="pt" style="background:${p.color}"></span>${esc(p.nombre)}: ${textoEst(estDe(p.id, t.id))}</span>`).join('');
   const usadas = E.clases.filter(c => c.temaId === t.id && c.tipo === 'clase').sort(ordenClase);
-  d.innerHTML = cabecera(`${esc(t.icono)} ${esc(t.es)}`, `<button class="icon-btn" data-act="editarTema" data-id="${t.id}" aria-label="Editar tema">${IC.lapiz}</button>`) +
-  `<div class="hoja-cuerpo"><div class="hoja-in">
-    <div class="muted" style="font-weight:700">${esc(t.en)}</div>
-    <div class="chips">${estados}</div>
-    <div class="acciones3">
+  const m = matDeProg(t.prog), pr = progPorId(t.prog);
+  let h = cabecera(`${esc(t.icono)} ${esc(t.es)}`, `<button class="icon-btn" data-act="editarTema" data-id="${t.id}" aria-label="Editar tema">${IC.lapiz}</button>`) +
+    `<div class="hoja-cuerpo"><div class="hoja-in">`;
+  if(t.en) h += `<div class="muted" style="font-weight:700">${esc(t.en)}</div>`;
+  if(!ing && m) h += `<div class="peq muted">${esc(m.nombre)} ${esc(pr ? pr.nombre : '')}${t.unidad ? ' · ' + esc(t.unidad) : ''}</div>`;
+  h += `<div class="chips">${estados}</div>`;
+  if(ing){
+    h += `<div class="acciones3">
       <button class="btn" data-act="repetir" data-id="${t.id}"><span class="e">🔁</span>Escuchar y repetir</button>
       <button class="btn soft" data-act="practicar" data-id="${t.id}"><span class="e">🃏</span>Practicar yo</button>
       <button class="btn soft" data-act="video" data-id="${t.id}"><span class="e">📺</span>Buscar video</button>
     </div>
     <details class="plega"><summary>💡 Idea de clase (paso a paso)</summary><div class="dentro">${C.guiaClase.map(g => `<div class="paso"><span class="e">${g[0]}</span><span><b>${esc(g[1])}</b>${esc(g[2])}</span></div>`).join('')}</div></details>
     <section class="card" style="gap:0"><h3 style="margin-bottom:6px">Vocabulario (${t.vocab.length})</h3>${t.vocab.length ? t.vocab.map(p => palabraHTML(p)).join('') : '<div class="muted peq">Sin palabras. Toca ✎ para agregar.</div>'}</section>
-    ${t.frases.length ? `<section class="card" style="gap:0"><h3 style="margin-bottom:6px">Frases modelo</h3>${t.frases.map(p => palabraHTML(p)).join('')}</section>` : ''}
-    <section class="card"><h3>Mi video</h3>
-      ${t.video ? `<a class="btn soft" href="${esc(t.video)}" target="_blank" rel="noopener">▶ Abrir mi video</a>` : ''}
-      <div class="campo"><input type="url" id="tVideo" placeholder="Pega aquí el enlace del video que usas" value="${esc(t.video)}"></div>
+    ${t.frases.length ? `<section class="card" style="gap:0"><h3 style="margin-bottom:6px">Frases modelo</h3>${t.frases.map(p => palabraHTML(p)).join('')}</section>` : ''}`;
+  }
+  h += `<section class="card"><h3>${ing ? 'Mi video' : 'Mi material (enlace)'}</h3>
+      ${t.video ? `<a class="btn soft" href="${esc(t.video)}" target="_blank" rel="noopener">▶ Abrir ${ing ? 'mi video' : 'el enlace'}</a>` : ''}
+      <div class="campo"><input type="url" id="tVideo" placeholder="${ing ? 'Pega aquí el enlace del video que usas' : 'Video, documento o PDF que usas (opcional)'}" value="${esc(t.video)}"></div>
       <button class="btn sm ghost" data-act="guardarVideo" data-id="${t.id}">Guardar enlace</button></section>
     <section class="card"><h3>Mis notas del tema</h3>
       <div class="campo con-mic"><textarea id="tNotas" placeholder="Qué funcionó, qué costó, ideas para la próxima vez…">${esc(t.notas)}</textarea>${micBtn('tNotas')}</div>
       <div class="peq muted">Se guarda solo.</div></section>
     <section class="card"><h3>Clases donde lo diste</h3>
-      ${usadas.length ? `<div class="chips">${usadas.map(c => `<button class="chip par-chip" data-act="editarClase" data-id="${c.id}"><span class="pt" style="background:${parPorId(c.par)?.color||'#888'}"></span>${esc(parPorId(c.par)?.id||c.par)} · ${esc(fCorta(c.fecha))}</button>`).join('')}</div>` : '<div class="muted peq">Todavía no lo anotas en ninguna clase.</div>'}</section>
+      ${usadas.length ? `<div class="chips">${usadas.map(c => { const p = parPorId(c.par), co = comoDe(c.como);
+        return `<button class="chip par-chip" data-act="editarClase" data-id="${c.id}"><span class="pt" style="background:${p ? p.color : '#888'}"></span>${esc(p ? etiquetaCorta(p) : c.par)} · ${esc(fCorta(c.fecha))}${co ? ' ' + co[1] : ''}</button>`; }).join('')}</div>` : '<div class="muted peq">Todavía no lo anotas en ninguna clase.</div>'}</section>
   </div></div>`;
+  d.innerHTML = h;
   const notas = $('#tNotas', d);
   let tN;
   notas.addEventListener('input', () => { clearTimeout(tN); tN = setTimeout(() => { t.notas = notas.value; guardar(); }, 500); });
   notas.addEventListener('blur', () => { t.notas = notas.value; guardar(); });
 }
 
-// ---------- Escuchar y repetir ----------
+// ---------- Escuchar y repetir (Inglés) ----------
 let R = null;
 function abrirRepetir(id){
   const t = temaPorId(id); if(!t) return;
@@ -530,7 +802,7 @@ async function rCiclo(){
   }
 }
 
-// ---------- Practicar yo (tarjetas) ----------
+// ---------- Practicar yo (tarjetas, Inglés) ----------
 let P = null;
 function abrirPracticar(id){
   const t = temaPorId(id); if(!t) return;
@@ -538,8 +810,8 @@ function abrirPracticar(id){
   if(!items.length){ toast('Este tema no tiene palabras todavía'); return; }
   const cola = items.map((x, i) => i).sort(() => Math.random() - .5);
   P = {t, items, cola, ver:false, primera:0, fallo:new Set(), total:items.length};
-  const d = abrirCapa('', {cls:'modo', alCerrar:() => { try{ speechSynthesis.cancel(); }catch(e){} P = null; }});
-  pintarPracticar(d);
+  abrirCapa('', {cls:'modo', alCerrar:() => { try{ speechSynthesis.cancel(); }catch(e){} P = null; }});
+  pintarPracticar();
 }
 function pintarPracticar(d = $('.modo')){
   if(!P || !d) return;
@@ -566,23 +838,26 @@ function pintarPracticar(d = $('.modo')){
 
 // ---------- Anotar / editar clase ----------
 let F = null;
-function abrirForm(id, parPre){
+function abrirForm(id, parPre, mid, horaPre){
   const c = id ? E.clases.find(x => x.id === id) : null;
   if(id && !c) return;
   if(c){
     F = {id:c.id, pars:[c.par], fecha:c.fecha, tipo:c.tipo, motivo:c.motivo || '', temaId:c.temaId || '', terminado:estDe(c.par, c.temaId) === 'listo',
-      hicimos:(c.hicimos || []).slice(), resumen:c.resumen || '', deber:c.deber || '', proximo:c.proximo || '', fotos:(c.fotos || []).slice(),
+      hora:c.hora || '', hicimos:(c.hicimos || []).slice(), como:c.como || '', resumen:c.resumen || '', deber:c.deber || '', proximo:c.proximo || '', fotos:(c.fotos || []).slice(),
       nuevas:[], quitadas:[], cerrar:{}, revisar:{}, temaManual:true};
   } else {
-    const p = parPre || parDelMomento();
-    F = {id:null, pars:p ? [p] : [], fecha:hoyISO(), tipo:'clase', motivo:'', temaId:p ? temaSugerido(p) : '', terminado:false,
-      hicimos:[], resumen:'', deber:'', proximo:'', fotos:[], nuevas:[], quitadas:[], cerrar:{}, revisar:{}, temaManual:false};
+    const bm = parPre ? null : bloqueDelMomento(mid);
+    let p = parPre || (bm && bm.par), hora = parPre ? horaPre || '' : bm ? bm.hora : '';
+    if(!p && mid){ const cs = cursosDe(mid); if(cs.length === 1) p = cs[0].id; }
+    F = {id:null, pars:p ? [p] : [], horaPar:p || '', hora, fecha:hoyISO(), tipo:'clase', motivo:'', temaId:p ? temaSugerido(p) : '', terminado:false,
+      hicimos:[], como:'', resumen:'', deber:'', proximo:'', fotos:[], nuevas:[], quitadas:[], cerrar:{}, revisar:{}, temaManual:false};
   }
   const d = abrirCapa('', {alCerrar:() => {
     if(F && !F.guardado && F.nuevas.length) limpiarFotos(F.nuevas);
     if(REC) try{ REC.stop(); }catch(e){}
     F = null;
   }});
+  d.dataset.form = '1';
   d.innerHTML = cabecera(c ? 'Editar clase' : 'Anotar clase') + `<div class="hoja-cuerpo"><div class="hoja-in" id="fCuerpo"></div></div>
     <footer class="hoja-pie"><div class="in"><button class="btn ghost" data-act="cerrar">Cancelar</button><button class="btn" data-act="guardarClase">Guardar</button></div></footer>`;
   pintarForm();
@@ -595,39 +870,55 @@ function leerForm(){
   const tm = v('fTema'); if(tm !== null) F.temaId = tm;
   const tr = document.getElementById('fTerminado'); if(tr) F.terminado = tr.checked;
 }
+function opcionesTemas(pid, sel, par){
+  let h = '', abierto = false, u = null;
+  for(const t of temasProg(pid)){
+    const un = t.unidad || '';
+    if(un !== u){ if(abierto){ h += '</optgroup>'; abierto = false; } if(un){ h += `<optgroup label="${esc(un)}">`; abierto = true; } u = un; }
+    const s = par ? estDe(par, t.id) : '';
+    h += `<option value="${t.id}" ${sel===t.id?'selected':''}>${esc(t.icono)} ${esc(t.es)}${s ? ' — ' + textoEst(s) : ''}</option>`;
+  }
+  if(abierto) h += '</optgroup>';
+  return h;
+}
 function pintarForm(){
   const cu = $('#fCuerpo'); if(!cu || !F) return;
   const scroll = cu.parentElement.scrollTop;
   const editando = !!F.id;
-  const p0 = F.pars[0];
-  let h = `<div class="campo"><span class="lbl">${editando ? 'Paralelo' : 'Paralelo · puedes elegir varios si diste lo mismo'}</span><div class="chips">` +
-    E.paralelos.map(p => `<button class="chip par-chip ${F.pars.includes(p.id)?'on':''}" data-act="fPar" data-par="${p.id}"><span class="pt" style="background:${p.color}"></span>${esc(p.nombre)}</button>`).join('') + `</div></div>
+  const p0 = F.pars[0], cur0 = p0 ? parPorId(p0) : null, m0 = p0 ? matDePar(p0) : null;
+  const ph = PH[m0 ? m0.id : ''] || PH.otro;
+  let h = `<div class="campo"><span class="lbl">${editando ? 'Curso' : 'Curso · si diste lo mismo en otro paralelo, elígelo también'}</span><div class="grupo-cursos">` +
+    materiasActivas().map(m => `<div class="gc-fila"><span class="gc-m">${esc(m.icono)} ${esc(m.corto)}</span><div class="chips">${cursosDe(m.id).map(p =>
+      `<button class="chip par-chip ${F.pars.includes(p.id)?'on':''}" data-act="fPar" data-par="${esc(p.id)}"><span class="pt" style="background:${p.color}"></span>${esc(p.nombre)}</button>`).join('')}</div></div>`).join('') + `</div></div>
     <div class="campo"><label for="fFecha">Fecha</label><input type="date" id="fFecha" value="${esc(F.fecha)}" max="${hoyISO()}"><span class="fecha-dia" id="fDia">${F.fecha ? esc(fLarga(F.fecha)) : ''}</span></div>
     <div class="seg"><button class="${F.tipo==='clase'?'on':''}" data-act="fTipo" data-v="clase">Hubo clase</button><button class="${F.tipo==='sin'?'on':''}" data-act="fTipo" data-v="sin">No hubo clase</button></div>`;
 
   if(F.tipo === 'sin'){
     h += `<div class="campo"><span class="lbl">¿Por qué?</span><div class="chips">${C.motivosSin.map(m => `<button class="chip ${F.motivo===m?'on':''}" data-act="fMotivo" data-v="${esc(m)}">${esc(m)}</button>`).join('')}</div></div>
       <div class="campo con-mic"><label for="fResumen">Detalle (opcional)</label><textarea id="fResumen" placeholder="Ej.: Hubo minuto cívico y no alcanzó el tiempo.">${esc(F.resumen)}</textarea>${micBtn('fResumen', 32)}</div>`;
+  } else if(!cur0){
+    h += `<div class="aviso"><div>👆 Elige primero el curso para ver sus temas.</div></div>`;
   } else {
-    const opc = temasOrden().map(t => { const s = p0 ? estDe(p0, t.id) : ''; return `<option value="${t.id}" ${F.temaId===t.id?'selected':''}>${esc(t.icono)} ${esc(t.es)}${s ? ' — ' + textoEst(s) : ''}</option>`; }).join('');
-    h += `<div class="campo"><label for="fTema">Tema</label><select id="fTema"><option value="">— Sin tema —</option>${opc}</select>
+    h += `<div class="campo"><label for="fTema">Tema</label><select id="fTema"><option value="">— Sin tema —</option>${opcionesTemas(cur0.prog, F.temaId, p0)}</select>
       ${F.temaId ? `<label class="check"><input type="checkbox" id="fTerminado" ${F.terminado?'checked':''}><span><b>Terminé este tema</b> ${F.pars.length > 1 ? 'en los paralelos elegidos' : ''}<br><span class="muted peq">Si aún falta, déjalo sin marcar: quedará «en curso».</span></span></label>` : ''}</div>`;
     // Temas en curso distintos al elegido: ofrecer darlos por terminados
     if(!editando && F.temaId){
       const otros = [];
       for(const par of F.pars){ const a = temaActual(par); if(a && a.id !== F.temaId) otros.push([par, a]); }
-      if(otros.length) h += otros.map(([par, a]) => `<label class="check"><input type="checkbox" data-act="fCerrar" data-k="${par}|${a.id}" ${F.cerrar[par + '|' + a.id] ? 'checked' : ''}><span>En <b>${esc(nombrePar(par))}</b> sigue «en curso»: ${esc(a.icono)} ${esc(a.es)}. <b>Darlo por terminado</b></span></label>`).join('');
+      if(otros.length) h += otros.map(([par, a]) => `<label class="check"><input type="checkbox" data-act="fCerrar" data-k="${esc(par)}|${a.id}" ${F.cerrar[par + '|' + a.id] ? 'checked' : ''}><span>En <b>${esc(nombreLargo(par))}</b> sigue «en curso»: ${esc(a.icono)} ${esc(a.es)}. <b>Darlo por terminado</b></span></label>`).join('');
     }
-    h += `<div class="campo"><span class="lbl">¿Qué hicimos?</span><div class="chips">${C.hicimos.map(x => `<button class="chip ${F.hicimos.includes(x)?'on':''}" data-act="fHice" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div></div>
-      <div class="campo con-mic"><label for="fResumen">Resumen de la clase</label><textarea id="fResumen" placeholder="Ej.: Vimos el video de los colores, practicamos 6 colores y los copiaron con dibujo.">${esc(F.resumen)}</textarea>${micBtn('fResumen', 32)}</div>`;
+    const lista = (m0 && m0.hicimos) || T2.hicimosGenerico;
+    h += `<div class="campo"><span class="lbl">¿Qué hicimos?</span><div class="chips">${lista.concat(F.hicimos.filter(x => !lista.includes(x))).map(x => `<button class="chip ${F.hicimos.includes(x)?'on':''}" data-act="fHice" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div></div>
+      <div class="campo"><span class="lbl">¿Cómo les fue? (opcional)</span><div class="chips">${T2.como.map(([v, e, n]) => `<button class="chip ${F.como===v?'on':''}" data-act="fComo" data-v="${v}">${e} ${esc(n)}</button>`).join('')}</div></div>
+      <div class="campo con-mic"><label for="fResumen">Resumen de la clase</label><textarea id="fResumen" placeholder="${esc(ph.resumen)}">${esc(F.resumen)}</textarea>${micBtn('fResumen', 32)}</div>`;
     // Deber anterior por revisar
     for(const par of F.pars){
       const dp = deberPendiente(par, F.id);
-      if(dp) h += `<label class="check warn"><input type="checkbox" data-act="fRevisar" data-id="${dp.id}" ${F.revisar[dp.id]?'checked':''}><span><b>${esc(nombrePar(par))}</b> tenía deber del ${esc(fCorta(dp.fecha))}: «${esc(dp.deber)}». <b>Ya lo revisé</b></span></label>`;
+      if(dp) h += `<label class="check warn"><input type="checkbox" data-act="fRevisar" data-id="${dp.id}" ${F.revisar[dp.id]?'checked':''}><span><b>${esc(nombreLargo(par))}</b> tenía deber del ${esc(fCorta(dp.fecha))}: «${esc(dp.deber)}». <b>Ya lo revisé</b></span></label>`;
     }
-    h += `<div class="campo con-mic"><label for="fDeber">Deber que envié (opcional)</label><input type="text" id="fDeber" value="${esc(F.deber)}" placeholder="Ej.: Dibujar y escribir 5 colores">${micBtn('fDeber', 32)}</div>`;
+    h += `<div class="campo con-mic"><label for="fDeber">Deber que envié (opcional)</label><input type="text" id="fDeber" value="${esc(F.deber)}" placeholder="${esc(ph.deber)}">${micBtn('fDeber', 32)}</div>`;
   }
-  h += `<div class="campo con-mic"><label for="fProximo">Para la próxima clase (opcional)</label><input type="text" id="fProximo" value="${esc(F.proximo)}" placeholder="Ej.: Terminar la canción y revisar el deber">${micBtn('fProximo', 32)}</div>
+  h += `<div class="campo con-mic"><label for="fProximo">Para la próxima clase (opcional)</label><input type="text" id="fProximo" value="${esc(F.proximo)}" placeholder="Ej.: Terminar la actividad y revisar el deber">${micBtn('fProximo', 32)}</div>
     <div class="campo"><span class="lbl">Fotos del pizarrón o del trabajo (opcional)</span><div class="fotos">` +
     F.fotos.map(id => `<span class="foto"><img data-foto="${id}" alt="Foto" data-act="verFoto" data-id="${id}"><button class="x" data-act="fQuitarFoto" data-id="${id}" aria-label="Quitar foto">✕</button></span>`).join('') +
     `<button class="foto-add" data-act="fFoto" data-src="camara"><span>📷</span>Tomar foto</button><button class="foto-add" data-act="fFoto" data-src="galeria"><span>🖼️</span>De la galería</button></div>
@@ -647,19 +938,23 @@ function micBtn(campo, top){
 }
 async function guardarClase(){
   leerForm();
-  if(!F.pars.length){ toast('Elige el paralelo'); return; }
+  if(!F.pars.length){ toast('Elige el curso'); return; }
   if(!F.fecha){ toast('Elige la fecha'); return; }
   if(F.fecha > hoyISO()){ toast('La fecha no puede ser futura'); return; }
   const t = ahora();
   const base = {fecha:F.fecha, tipo:F.tipo, motivo:F.tipo === 'sin' ? F.motivo : '',
-    temaId:F.tipo === 'clase' ? F.temaId : '', hicimos:F.tipo === 'clase' ? F.hicimos.slice() : [],
+    temaId:F.tipo === 'clase' ? F.temaId : '', hicimos:F.tipo === 'clase' ? F.hicimos.slice() : [], como:F.tipo === 'clase' ? F.como : '',
     resumen:F.resumen.trim(), deber:F.tipo === 'clase' ? F.deber.trim() : '', proximo:F.proximo.trim(), fotos:F.fotos.slice(), mod:t};
   if(F.id){
     const c = E.clases.find(x => x.id === F.id);
     if(c.deber !== base.deber) c.deberRev = false;
+    c.par = F.pars[0];
     Object.assign(c, base);
   } else {
-    for(const par of F.pars) E.clases.push(Object.assign({id:uid(), par, creado:t, deberRev:false}, base));
+    for(const par of F.pars){
+      const hora = F.fecha !== hoyISO() ? '' : par === F.horaPar && F.hora ? F.hora : horaParaHoy(par);
+      E.clases.push(Object.assign({id:uid(), par, hora, creado:t, deberRev:false}, base));
+    }
   }
   if(F.tipo === 'clase' && F.temaId){
     for(const par of F.pars){
@@ -667,11 +962,11 @@ async function guardarClase(){
       E.est[par][F.temaId] = F.terminado ? 'listo' : 'curso';
     }
   }
-  for(const k of Object.keys(F.cerrar)) if(F.cerrar[k]){ const [par, tid] = k.split('|'); E.est[par][tid] = 'listo'; }
+  for(const k of Object.keys(F.cerrar)) if(F.cerrar[k]){ const [par, tid] = k.split('|'); E.est[par] = E.est[par] || {}; E.est[par][tid] = 'listo'; }
   for(const id of Object.keys(F.revisar)) if(F.revisar[id]){ const c = E.clases.find(x => x.id === id); if(c) c.deberRev = true; }
   if(!guardar()) return;
   F.guardado = true;
-  const quitadas = F.quitadas.slice(), nombres = F.pars.map(nombrePar).join(' y '), editado = !!F.id;
+  const quitadas = F.quitadas.slice(), nombres = F.pars.map(nombreLargo).join(' y '), editado = !!F.id;
   cerrarCapa();
   if(quitadas.length) limpiarFotos(quitadas);
   refrescarCapas();
@@ -681,6 +976,8 @@ function refrescarCapas(){
   render();
   const h = $$('#capas .hoja').pop();
   if(h && h.dataset.tema) pintarTema(h);
+  if(h && h.dataset.ajustes) pintarAjustes(h);
+  if(h && h.dataset.horario) pintarHorario(h);
 }
 
 // ---------- Dictado ----------
@@ -710,10 +1007,13 @@ function dictar(btn){
 
 // ---------- Editar tema ----------
 let T = null;
-function abrirEditarTema(id){
+function abrirEditarTema(id, prog, unidad){
   const t = id ? temaPorId(id) : null;
-  T = t ? {id:t.id, icono:t.icono, es:t.es, en:t.en, yt:t.yt || '', vocab:t.vocab.map(x => ({...x})), frases:t.frases.map(x => ({...x}))}
-        : {id:null, icono:'⭐', es:'', en:'', yt:'', vocab:[{en:'', es:'', fig:'', say:''}], frases:[]};
+  const pid = t ? t.prog : prog;
+  if(!pid || !progPorId(pid)) return;
+  if(!unidad && !t){ const l = temasProg(pid); unidad = l.length ? l[l.length - 1].unidad || '' : ''; }
+  T = t ? {id:t.id, prog:pid, icono:t.icono, es:t.es, en:t.en, unidad:t.unidad || '', yt:t.yt || '', vocab:t.vocab.map(x => ({...x})), frases:t.frases.map(x => ({...x}))}
+        : {id:null, prog:pid, icono:'⭐', es:'', en:'', unidad:unidad || '', yt:'', vocab:esIngles({prog:pid}) ? [{en:'', es:'', fig:'', say:''}] : [], frases:[]};
   const d = abrirCapa('', {alCerrar:() => { T = null; }});
   d.innerHTML = cabecera(t ? 'Editar tema' : 'Tema nuevo') + `<div class="hoja-cuerpo"><div class="hoja-in" id="tCuerpo"></div></div>
     <footer class="hoja-pie"><div class="in"><button class="btn ghost" data-act="cerrar">Cancelar</button><button class="btn" data-act="guardarTema">Guardar</button></div></footer>`;
@@ -722,7 +1022,7 @@ function abrirEditarTema(id){
 function leerTema(){
   if(!T) return;
   const v = s => (document.getElementById(s) || {}).value;
-  T.icono = (v('eIcono') || '').trim() || '⭐'; T.es = v('eEs') ?? T.es; T.en = v('eEn') ?? T.en; T.yt = v('eYt') ?? T.yt;
+  T.icono = (v('eIcono') || '').trim() || '⭐'; T.es = v('eEs') ?? T.es; T.en = v('eEn') ?? T.en; T.yt = v('eYt') ?? T.yt; T.unidad = v('eUni') ?? T.unidad;
   for(const lista of ['vocab', 'frases']) $$(`.ed-palabra[data-lista="${lista}"]`).forEach((row, i) => {
     const x = T[lista][i]; if(!x) return;
     x.en = $('[data-c="en"]', row).value; x.es = $('[data-c="es"]', row).value; x.fig = $('[data-c="fig"]', row).value;
@@ -731,39 +1031,56 @@ function leerTema(){
 function pintarEditarTema(){
   const cu = $('#tCuerpo'); if(!cu || !T) return;
   const scroll = cu.parentElement.scrollTop;
+  const ing = esIngles({prog:T.prog}), m = matDeProg(T.prog), pr = progPorId(T.prog);
+  const unidades = [...new Set(temasProg(T.prog).map(t => t.unidad || '').filter(Boolean))];
   const filas = lista => T[lista].map((x, i) => `<div class="ed-palabra" data-lista="${lista}"><div class="cols">
       <input type="text" data-c="en" placeholder="En inglés" value="${esc(x.en)}" autocapitalize="off" spellcheck="false">
       <input type="text" data-c="es" placeholder="En español" value="${esc(x.es)}">
       <input type="text" data-c="fig" placeholder="Cómo se pronuncia (opcional)" value="${esc(x.fig)}" autocapitalize="off"></div>
       <div style="display:flex;flex-direction:column;gap:6px;align-items:center"><button class="quitar" data-act="eQuitar" data-lista="${lista}" data-i="${i}" aria-label="Quitar">✕</button>
       <button class="parla" style="width:38px;height:38px" data-act="eProbar" data-lista="${lista}" data-i="${i}" aria-label="Escuchar">${IC.parla}</button></div></div>`).join('');
-  const i = T.id ? temasOrden().findIndex(t => t.id === T.id) : -1;
-  cu.innerHTML = `<div class="fila2"><div class="campo"><label for="eIcono">Ícono (un emoji)</label><input type="text" id="eIcono" value="${esc(T.icono)}" maxlength="8"></div>
-      <div class="campo"><label for="eYt">Para buscar video</label><input type="text" id="eYt" value="${esc(T.yt)}" placeholder="Ej.: colors" autocapitalize="off"></div></div>
-    <div class="campo"><label for="eEs">Nombre del tema</label><input type="text" id="eEs" value="${esc(T.es)}" placeholder="Ej.: Los colores"></div>
-    <div class="campo"><label for="eEn">Nombre en inglés (opcional)</label><input type="text" id="eEn" value="${esc(T.en)}" placeholder="Ej.: Colors" autocapitalize="off"></div>
-    <h3 class="sec-tit">Vocabulario</h3>${filas('vocab')}<button class="btn sm soft" data-act="eAgregar" data-lista="vocab">＋ Agregar palabra</button>
+  const lista = temasProg(T.prog), i = T.id ? lista.findIndex(t => t.id === T.id) : -1;
+  cu.innerHTML = `<div class="peq muted">${esc(m ? m.nombre : '')} ${esc(pr ? pr.nombre : '')}</div>
+    <div class="fila2"><div class="campo"><label for="eIcono">Ícono (un emoji)</label><input type="text" id="eIcono" value="${esc(T.icono)}" maxlength="8"></div>
+      ${ing ? `<div class="campo"><label for="eYt">Para buscar video</label><input type="text" id="eYt" value="${esc(T.yt)}" placeholder="Ej.: colors" autocapitalize="off"></div>` : '<div></div>'}</div>
+    <div class="campo"><label for="eEs">Nombre del tema</label><input type="text" id="eEs" value="${esc(T.es)}" placeholder="${ing ? 'Ej.: Los colores' : 'Ej.: Suma de enteros'}"></div>
+    <div class="campo"><label for="eEn">${ing ? 'Nombre en inglés (opcional)' : 'Detalle (opcional)'}</label><input type="text" id="eEn" value="${esc(T.en)}" placeholder="${ing ? 'Ej.: Colors' : 'Ej.: Libro p. 40 · destreza M.4.1.3'}" ${ing ? 'autocapitalize="off"' : ''}></div>
+    <div class="campo"><label for="eUni">Unidad o sección (opcional)</label><input type="text" id="eUni" value="${esc(T.unidad)}" list="eUniL" placeholder="Ej.: Sección 2" autocomplete="off">
+      <datalist id="eUniL">${unidades.map(u => `<option value="${esc(u)}">`).join('')}</datalist><span class="ayuda">Los temas con la misma unidad se agrupan en el mapa.</span></div>
+    ${ing ? `<h3 class="sec-tit">Vocabulario</h3>${filas('vocab')}<button class="btn sm soft" data-act="eAgregar" data-lista="vocab">＋ Agregar palabra</button>
     <h3 class="sec-tit">Frases modelo</h3>${filas('frases') || '<div class="muted peq">Sin frases.</div>'}<button class="btn sm soft" data-act="eAgregar" data-lista="frases">＋ Agregar frase</button>
-    <div class="peq muted">Si no sabes cómo se pronuncia, déjalo vacío y toca 🔊: el celular lo dice.</div>
-    ${T.id ? `<h3 class="sec-tit">Orden en la lista</h3><div class="fila2"><button class="btn ghost" data-act="eMover" data-d="-1" ${i<=0?'disabled':''}>↑ Subir</button><button class="btn ghost" data-act="eMover" data-d="1" ${i>=E.temas.length-1?'disabled':''}>↓ Bajar</button></div>
+    <div class="peq muted">Si no sabes cómo se pronuncia, déjalo vacío y toca 🔊: el celular lo dice.</div>` : ''}
+    ${T.id ? `<h3 class="sec-tit">Orden en la lista</h3><div class="fila2"><button class="btn ghost" data-act="eMover" data-d="-1" ${i<=0?'disabled':''}>↑ Subir</button><button class="btn ghost" data-act="eMover" data-d="1" ${i>=lista.length-1?'disabled':''}>↓ Bajar</button></div>
       <button class="btn danger full" data-act="eBorrar">Eliminar este tema</button>` : ''}`;
   cu.parentElement.scrollTop = scroll;
 }
+function reordenar(pid, lista){ lista.forEach((t, k) => { t.orden = k; }); }
 function guardarTema(){
   leerTema();
   if(!T.es.trim()){ toast('Escribe el nombre del tema'); return; }
   const limpia = l => l.filter(x => x.en.trim() || x.es.trim()).map(x => ({en:x.en.trim(), es:x.es.trim(), fig:x.fig.trim(), say:x.say || ''}));
-  const datos = {icono:T.icono, es:T.es.trim(), en:T.en.trim(), yt:T.yt.trim(), vocab:limpia(T.vocab), frases:limpia(T.frases)};
-  let id = T.id;
-  if(id){
-    const t = temaPorId(id);
+  const datos = {icono:T.icono, es:T.es.trim(), en:T.en.trim(), yt:T.yt.trim(), unidad:T.unidad.trim(), vocab:limpia(T.vocab), frases:limpia(T.frases)};
+  if(T.id){
+    const t = temaPorId(T.id);
     // Si cambió el texto en inglés, la voz debe leer el texto nuevo
     datos.vocab.forEach(x => { const prev = t.vocab.find(y => y.en === x.en); x.say = prev ? prev.say : ''; });
     datos.frases.forEach(x => { const prev = t.frases.find(y => y.en === x.en); x.say = prev ? prev.say : ''; });
+    const cambioUnidad = (t.unidad || '') !== datos.unidad;
     Object.assign(t, datos);
+    if(cambioUnidad){
+      // Lo deja al final de su nueva unidad para que el mapa siga agrupado
+      const lista = temasProg(t.prog).filter(x => x.id !== t.id);
+      let pos = -1; lista.forEach((x, k) => { if((x.unidad || '') === datos.unidad) pos = k; });
+      lista.splice(pos < 0 ? lista.length : pos + 1, 0, t);
+      reordenar(t.prog, lista);
+    }
   } else {
-    id = 'p' + uid();
-    E.temas.push(Object.assign({id, video:'', notas:'', orden:Math.max(-1, ...E.temas.map(t => t.orden)) + 1}, datos));
+    const t = Object.assign({id:'p' + uid(), prog:T.prog, video:'', notas:'', orden:0}, datos);
+    E.temas.push(t);
+    const lista = temasProg(T.prog).filter(x => x.id !== t.id);
+    let pos = -1; lista.forEach((x, k) => { if((x.unidad || '') === datos.unidad) pos = k; });
+    lista.splice(pos < 0 ? lista.length : pos + 1, 0, t);
+    reordenar(T.prog, lista);
   }
   guardar();
   const nuevo = !T.id;
@@ -772,56 +1089,171 @@ function guardarTema(){
   toast(nuevo ? 'Tema agregado' : 'Tema guardado');
 }
 
+// ---------- ¿En qué tema voy? (para empezar a mitad de año) ----------
+let V = null;
+function abrirVoyAqui(prog, par){
+  const cc = cursosProg(prog); if(!cc.length) return;
+  V = {prog, par:cc.some(p => p.id === par) ? par : cc[0].id};
+  const d = abrirCapa('', {alCerrar:() => { V = null; }});
+  d.dataset.voy = '1';
+  pintarVoyAqui(d);
+}
+function pintarVoyAqui(d = hojaCon('voy')){
+  if(!d || !V) return;
+  const cc = cursosProg(V.prog), temas = temasProg(V.prog);
+  let h = cabecera('📍 ¿En qué tema vas?') + `<div class="hoja-cuerpo"><div class="hoja-in">`;
+  if(cc.length > 1) h += `<div class="chips">${cc.map(p => `<button class="chip par-chip ${V.par===p.id?'on':''}" data-act="vPar" data-par="${esc(p.id)}"><span class="pt" style="background:${p.color}"></span>${esc(p.nombre)}</button>`).join('')}</div>`;
+  h += `<div class="aviso"><div>Toca el tema que estás dando ahora en <b>${esc(nombreLargo(V.par))}</b>. Los temas de arriba quedarán como terminados. Después puedes corregir cualquiera en el mapa.</div></div>`;
+  for(const g of gruposDe(temas)){
+    if(g.u) h += `<div class="mes-tit">${esc(g.u)}</div>`;
+    for(const t of g.temas){ const s = estDe(V.par, t.id);
+      h += `<button class="tema-item" data-act="vElegir" data-id="${t.id}"><span class="ico">${esc(t.icono)}</span><span class="tx"><b>${esc(t.es)}</b>${t.en ? `<span class="en">${esc(t.en)}</span>` : ''}</span><span class="dots"><span class="est ${s}" style="color:${parPorId(V.par).color}"></span></span></button>`; }
+  }
+  d.innerHTML = h + `</div></div>`;
+}
+async function voyElegir(id){
+  if(!V) return;
+  const lista = temasProg(V.prog), i = lista.findIndex(t => t.id === id);
+  if(i < 0) return;
+  const par = V.par;
+  const ok = await confirmar('¿Marcar el avance?', `En <b>${esc(nombreLargo(par))}</b>: ${i ? `los <b>${i}</b> temas de arriba quedan como terminados y ` : ''}«${esc(lista[i].es)}» queda en curso.`, 'Sí, marcar');
+  if(!ok) return;
+  E.est[par] = E.est[par] || {};
+  lista.forEach((t, k) => { if(k < i) E.est[par][t.id] = 'listo'; else if(k === i) E.est[par][t.id] = 'curso'; });
+  guardar();
+  cerrarCapa();
+  refrescarCapas();
+  toast(`${nombreLargo(par)}: va en «${lista[i].es}»`);
+}
+
+// ---------- Horario semanal ----------
+function filasHorario(){
+  const s = new Set(E.periodos);
+  for(const p of E.paralelos) for(const h of p.horario) s.add(h.hora);
+  return [...s].sort((a, b) => minutos(a) - minutos(b));
+}
+const cursoEn = (dia, hora) => E.paralelos.find(p => p.horario.some(h => h.dia === dia && h.hora === hora)) || null;
+function abrirHorario(){ const d = abrirCapa('', {alCerrar:() => render()}); d.dataset.horario = '1'; pintarHorario(d); }
+function pintarHorario(d = hojaCon('horario')){
+  if(!d) return;
+  const cu = $('.hoja-cuerpo', d), scroll = cu ? cu.scrollTop : 0, abierto = !!$('details.plega[open]', d);
+  const filas = filasHorario();
+  let g = `<div class="hgrid"><div></div>${[1,2,3,4,5].map(n => `<div class="hg-cab">${cap(DIAS_C[n])}</div>`).join('')}`;
+  filas.forEach((hora, i) => {
+    if(i && minutos(hora) - minutos(filas[i-1]) >= 75) g += `<div class="hg-receso">Receso</div>`;
+    g += `<div class="hg-hora num">${esc(hora)}</div>` + [1,2,3,4,5].map(dia => {
+      const p = cursoEn(dia, hora), m = p ? matDeProg(p.prog) : null;
+      return `<button class="hg-celda ${p ? 'llena' : ''}" data-act="hCelda" data-dia="${dia}" data-hora="${esc(hora)}" ${p ? `style="--c:${p.color}"` : ''} aria-label="${cap(DIAS[dia])} ${esc(hora)}: ${p ? esc(nombreLargo(p.id)) : 'libre'}">${p ? `<b>${esc(p.nombre)}</b><small>${esc(m ? m.corto : '')}</small>` : '<span class="mas">＋</span>'}</button>`;
+    }).join('');
+  });
+  g += '</div>';
+  const nSem = E.paralelos.reduce((s, p) => s + p.horario.length, 0);
+  d.innerHTML = cabecera('🕒 Mi horario') + `<div class="hoja-cuerpo"><div class="hoja-in">
+    <div class="peq muted">Toca un casillero para poner qué clase tuya es a esa hora. Cada clase dura 45 minutos. ${nSem ? 'Tienes ' + plural(nSem, 'período', 'períodos') + ' por semana en esta app.' : ''}</div>
+    ${g}
+    <details class="plega" ${abierto ? 'open' : ''}><summary>⏰ Horas de inicio de los períodos</summary><div class="dentro" style="display:flex;flex-direction:column;gap:8px">
+      ${E.periodos.map((h, i) => `<div class="per-fila"><span class="peq muted" style="min-width:70px">Período ${i + 1}</span><input type="time" value="${esc(h)}" data-per="${i}" step="300"><button class="btn sm ghost" data-act="quitarPeriodo" data-i="${i}">Quitar</button></div>`).join('')}
+      <button class="btn sm soft" data-act="agregarPeriodo">＋ Agregar período</button>
+      <div class="peq muted">Si cambias una hora, las clases de esa hora se mueven solas.</div></div></details>
+  </div></div>`;
+  const cuN = $('.hoja-cuerpo', d); if(cuN) cuN.scrollTop = scroll;
+  $$('[data-per]', d).forEach(inp => inp.addEventListener('change', () => cambiarPeriodo(Number(inp.dataset.per), inp.value)));
+}
+function cambiarPeriodo(i, nueva){
+  const vieja = E.periodos[i];
+  if(!nueva || nueva === vieja){ pintarHorario(); return; }
+  if(E.periodos.includes(nueva)){ toast('Ya hay un período a esa hora'); pintarHorario(); return; }
+  E.periodos[i] = nueva;
+  E.periodos.sort((a, b) => minutos(a) - minutos(b));
+  for(const p of E.paralelos) for(const h of p.horario) if(h.hora === vieja) h.hora = nueva;
+  guardar(); pintarHorario(); toast('Hora cambiada');
+}
+function elegirCursoCelda(dia, hora){
+  const actual = cursoEn(dia, hora);
+  const d = abrirCapa(`<div class="dlg" role="dialog" aria-modal="true"><h3>${cap(DIAS[dia])} · ${esc(hora)}</h3><p class="peq muted">¿Qué clase tuya es a esta hora?</p>
+    ${materiasActivas().map(m => `<div class="campo"><span class="lbl">${esc(m.icono)} ${esc(m.nombre)}</span><div class="chips">${cursosDe(m.id).map(p =>
+      `<button class="chip par-chip ${actual && actual.id === p.id ? 'on' : ''}" data-r="${esc(p.id)}"><span class="pt" style="background:${p.color}"></span>${esc(p.nombre)}</button>`).join('')}</div></div>`).join('')}
+    <div class="fila"><button class="btn ghost" data-r="">Libre</button><button class="btn ghost" data-r="·">Cancelar</button></div></div>`, {cls:'dlg-fondo'});
+  d.addEventListener('click', e => {
+    const b = e.target.closest('[data-r]');
+    if(b){ if(b.dataset.r !== '·') ponerCelda(dia, hora, b.dataset.r); cerrarCapa(); }
+    else if(e.target === d) cerrarCapa();
+  });
+}
+function ponerCelda(dia, hora, par){
+  for(const p of E.paralelos) p.horario = p.horario.filter(h => !(h.dia === dia && h.hora === hora));
+  const p = par ? parPorId(par) : null;
+  if(p) p.horario.push({dia, hora});
+  guardar(); pintarHorario();
+  toast(p ? `${cap(DIAS[dia])} ${hora}: ${nombreLargo(p.id)}` : `${cap(DIAS[dia])} ${hora}: libre`);
+}
+
 // ---------- Ajustes ----------
 function abrirAjustes(){
   const d = abrirCapa('', {alCerrar:() => render()});
   d.dataset.ajustes = '1';
   pintarAjustes(d);
 }
-function pintarAjustes(d = $$('#capas .hoja').find(x => x.dataset.ajustes)){
+function pintarAjustes(d = hojaCon('ajustes')){
   if(!d) return;
-  const cu = $('.hoja-cuerpo', d), scroll = cu ? cu.scrollTop : 0;
+  const cu = $('.hoja-cuerpo', d), scroll = cu ? cu.scrollTop : 0, abierto = !!$('details.plega[open]', d);
   const dc = haceDias(E.ultCopia);
   const nFotos = new Set(E.clases.flatMap(c => c.fotos || [])).size;
-  const horario = E.paralelos.map(p => `<div class="horario-par">
-      <div style="display:flex;gap:8px;align-items:center">${badge(p.id, true)}<input type="text" value="${esc(p.nombre)}" data-act-input="nombrePar" data-par="${p.id}" aria-label="Nombre del paralelo" style="padding:9px"></div>
-      <div class="chips">${p.horario.slice().sort((a, b) => a.dia - b.dia || minutos(a.hora) - minutos(b.hora)).map(hh => `<span class="hora-chip">${DIAS_C[hh.dia]} ${esc(hh.hora)}<button data-act="quitarHora" data-par="${p.id}" data-dia="${hh.dia}" data-hora="${esc(hh.hora)}" aria-label="Quitar">✕</button></span>`).join('') || '<span class="muted peq">Sin horas</span>'}</div>
-      <div class="agregar-hora"><select data-dia-de="${p.id}">${[1,2,3,4,5].map(n => `<option value="${n}">${cap(DIAS[n])}</option>`).join('')}</select><input type="time" data-hora-de="${p.id}" value="07:00" step="300"><button class="btn sm soft" data-act="agregarHora" data-par="${p.id}">Agregar</button></div></div>`).join('');
+  const nSem = E.paralelos.reduce((s, p) => s + p.horario.length, 0);
+  const cursos = E.materias.map(m => {
+    const cs = cursosDe(m.id);
+    return `<div class="horario-par"><div style="display:flex;align-items:center;gap:8px"><span style="font-size:1.3rem">${esc(m.icono)}</span><b style="flex:1">${esc(m.nombre)}</b><button class="btn sm soft" data-act="agregarCurso" data-m="${esc(m.id)}">＋ Curso</button></div>
+      ${cs.map(p => { const usado = E.clases.some(c => c.par === p.id) || Object.keys(E.est[p.id] || {}).length;
+        return `<div class="curso-fila">${badge(p.id, 'sm')}<input type="text" value="${esc(p.nombre)}" data-nombre-par="${esc(p.id)}" aria-label="Nombre del curso"><button class="btn sm ghost" data-act="quitarCurso" data-par="${esc(p.id)}" ${usado ? 'disabled title="Tiene clases o avance anotado"' : ''}>Quitar</button></div>`; }).join('') || '<div class="peq muted">Sin cursos: no aparece en la barra de abajo.</div>'}</div>`;
+  }).join('');
+  const tri = E.trimestres.map((t, i) => `<div class="tri-fila"><b>${ORD(i + 1)}</b><input type="date" value="${esc(t.ini)}" data-tri="${i}" data-k="ini" aria-label="Inicio del ${ORD(i + 1)} trimestre"><span class="muted">al</span><input type="date" value="${esc(t.fin)}" data-tri="${i}" data-k="fin" aria-label="Fin del ${ORD(i + 1)} trimestre"></div>`).join('');
   const voces = VOZ.lista.map(v => `<option value="${esc(v.voiceURI)}" ${VOZ.elegida && VOZ.elegida.voiceURI===v.voiceURI?'selected':''}>${esc(v.name)} (${esc(v.lang)})</option>`).join('');
+  let antesV2 = false; try{ antesV2 = !!localStorage.getItem(CLAVE_ANTES_V2); }catch(e){}
   d.innerHTML = cabecera('Ajustes') + `<div class="hoja-cuerpo"><div class="hoja-in">
-    <section class="card"><h3>🕒 Mi horario de Inglés</h3><div class="peq muted">Agrega el día y la hora en que empieza cada clase. Así la app sabe qué paralelo te toca.</div>${horario}
-      <button class="btn sm ghost" data-act="agregarPar">＋ Agregar otro paralelo</button></section>
+    <section class="card"><h3>🕒 Mi horario</h3><div class="peq muted">${nSem ? plural(nSem, 'período', 'períodos') + ' por semana.' : 'Todavía no tiene horas.'} Con el horario, la pantalla Hoy te dice qué clase toca y cuál falta anotar.</div>
+      <button class="btn soft" data-act="horario">Ver y editar mi horario</button></section>
 
-    <section class="card"><h3>🔊 Voz en inglés</h3>
+    <section class="card"><h3>📚 Asignaturas y cursos</h3><div class="peq muted">Cambia el nombre de un curso (por ejemplo, el paralelo) o agrega otro. Solo se puede quitar un curso que todavía no tiene clases ni avance.</div>
+      ${cursos}<button class="btn sm ghost" data-act="agregarMateria">＋ Agregar otra asignatura</button></section>
+
+    <section class="card"><h3>📅 Trimestres</h3><div class="peq muted">Con estas fechas la app te dice cuántas semanas quedan. Vienen las del régimen Costa 2026-2027.</div>${tri}</section>
+
+    ${cursosDe('ing').length ? `<section class="card"><h3>🔊 Voz en inglés</h3>
       ${!HAY_VOZ ? '<div class="peq">Este navegador no tiene voz. Abre la app en Chrome.</div>' : VOZ.lista.length ? `<div class="campo"><label for="aVoz">Voz</label><select id="aVoz">${voces}</select></div>` : '<div class="peq">No encontré voces en inglés en este celular. Busca «Salida de texto a voz» en los Ajustes del celular e instala Inglés (Estados Unidos).</div>'}
       <div class="campo"><span class="lbl">Velocidad</span><div class="seg">${[[0.9,'Normal'],[0.7,'Despacio'],[0.5,'Muy despacio']].map(([v, n]) => `<button class="${E.ajustes.vel===v?'on':''}" data-act="aVel" data-v="${v}">${n}</button>`).join('')}</div></div>
-      <button class="btn sm soft" data-act="hablar" data-t="Good morning, class! How are you today?">▶ Probar voz</button></section>
+      <button class="btn sm soft" data-act="hablar" data-t="Good morning, class! How are you today?">▶ Probar voz</button></section>` : ''}
 
     <section class="card"><h3>💾 Copia de seguridad</h3>
-      <div class="peq">${dc === null ? 'Todavía no guardas ninguna copia.' : dc === 0 ? 'Última copia: hoy.' : 'Última copia: hace ' + dc + (dc===1?' día.':' días.')} Todo vive solo en este celular: la copia te salva si se borran los datos del navegador o cambias de celular. Envíatela por WhatsApp o Telegram, o guárdala en Drive.</div>
+      <div class="peq">${dc === null ? 'Todavía no guardas ninguna copia.' : dc === 0 ? 'Última copia: hoy.' : 'Última copia: hace ' + plural(dc, 'día.', 'días.')} Todo vive solo en este celular: la copia te salva si se borran los datos del navegador o cambias de celular. Envíatela por WhatsApp o Telegram, o guárdala en Drive.</div>
       <div class="peq muted" id="aProt"></div>
-      <button class="btn" data-act="copia" data-fotos="1">Guardar copia completa${nFotos ? ' (con ' + nFotos + (nFotos===1?' foto)':' fotos)') : ''}</button>
+      <button class="btn" data-act="copia" data-fotos="1">Guardar copia completa${nFotos ? ' (con ' + plural(nFotos, 'foto)', 'fotos)') : ''}</button>
       ${nFotos ? '<button class="btn soft" data-act="copia" data-fotos="0">Guardar copia sin fotos (más liviana)</button>' : ''}
       <button class="btn ghost" data-act="restaurar">Restaurar una copia</button></section>
 
     <section class="card"><h3>🎨 Apariencia</h3><div class="seg">${[['auto','Automático'],['light','Claro'],['dark','Oscuro']].map(([v, n]) => `<button class="${E.ajustes.tema===v?'on':''}" data-act="aTema" data-v="${v}">${n}</button>`).join('')}</div></section>
 
-    <details class="plega"><summary>⚙️ Avanzado</summary><div class="dentro" style="display:flex;flex-direction:column;gap:10px">
+    <details class="plega" ${abierto ? 'open' : ''}><summary>⚙️ Avanzado</summary><div class="dentro" style="display:flex;flex-direction:column;gap:10px">
       <button class="btn ghost" data-act="actualizar">Actualizar la app ahora</button>
       <div class="peq muted">Úsalo si después de una mejora algo no responde. No borra tus datos.</div>
-      <div class="campo" style="margin-top:8px"><label for="aBorrarTxt">Borrar clases, avance y fotos (deja el horario y los temas). Escribe BORRAR para confirmar:</label>
+      ${antesV2 ? `<button class="btn ghost" data-act="bajarV1">Descargar los datos de la versión 1</button>
+      <div class="peq muted">Es la copia intacta de lo que tenías antes de esta versión, por si algo hiciera falta.</div>` : ''}
+      <div class="campo" style="margin-top:8px"><label for="aBorrarTxt">Borrar clases, avance y fotos de todas las asignaturas (deja el horario y los temas). Escribe BORRAR para confirmar:</label>
         <input type="text" id="aBorrarTxt" autocomplete="off" autocapitalize="characters"></div>
       <button class="btn danger" data-act="borrarTodo" id="aBorrar" disabled>Borrar clases y avance</button>
-      <div class="peq muted" style="text-align:center">Diario de Inglés · versión ${VERSION_APP}</div></div></details>
+      <div class="peq muted" style="text-align:center">Diario de Clases · versión ${VERSION_APP}</div></div></details>
   </div></div>`;
   $('.hoja-cuerpo', d).scrollTop = scroll;
   const sv = $('#aVoz', d);
   if(sv) sv.addEventListener('change', () => { E.ajustes.voz = sv.value; guardar(); elegirVoz(); hablar('Hello! This is my voice.'); });
   const bt = $('#aBorrarTxt', d);
   bt.addEventListener('input', () => { $('#aBorrar', d).disabled = bt.value.trim().toUpperCase() !== 'BORRAR'; });
-  $$('[data-act-input="nombrePar"]', d).forEach(inp => inp.addEventListener('change', () => {
-    const p = parPorId(inp.dataset.par), v = inp.value.trim();
-    if(p && v){ p.nombre = v; guardar(); toast('Nombre guardado'); } else inp.value = p.nombre;
+  $$('[data-nombre-par]', d).forEach(inp => inp.addEventListener('change', () => {
+    const p = parPorId(inp.dataset.nombrePar), v = inp.value.trim();
+    if(p && v){ p.nombre = v; guardar(); toast('Nombre guardado'); } else if(p) inp.value = p.nombre;
+  }));
+  $$('[data-tri]', d).forEach(inp => inp.addEventListener('change', () => {
+    const t = E.trimestres[Number(inp.dataset.tri)]; if(!t) return;
+    t[inp.dataset.k] = inp.value; guardar(); toast('Fecha guardada');
   }));
   pintarProteccion();
 }
@@ -832,6 +1264,57 @@ async function pintarProteccion(){
   el.textContent = prot === true ? '✓ El navegador protege los datos de esta app: no los borrará solo por falta de espacio.'
     : prot === false ? 'El navegador todavía no marca esta app como protegida. Úsala desde el ícono instalado y guarda copias.' : '';
 }
+function colorLibre(lista, usados){ return lista.find(c => !usados.includes(c)) || lista[usados.length % lista.length]; }
+async function agregarCurso(mid){
+  const m = matPorId(mid); if(!m) return;
+  const progs = E.programas.filter(p => p.materia === mid);
+  const r = await pedirDatos(`Nuevo curso de ${m.nombre}`, [
+    {k:'grado', label:'Grado', v:progs.length ? progs[progs.length - 1].nombre : '', ph:'Ej.: 9.º', lista:progs.map(p => p.nombre), max:12},
+    {k:'par', label:'Paralelo', ph:'Ej.: B', max:6},
+  ], 'Agregar', 'Si el grado ya existe, el curso nuevo comparte su lista de temas.');
+  if(!r) return;
+  if(!r.grado || !r.par){ toast('Escribe el grado y el paralelo'); return; }
+  const gnorm = norm(r.grado).replace(/\s/g, '');
+  let pr = progs.find(p => norm(p.nombre).replace(/\s/g, '') === gnorm);
+  if(!pr){ pr = {id:'g' + uid(), materia:mid, nombre:r.grado}; E.programas.push(pr); }
+  const nombre = pr.nombre + ' ' + r.par.toUpperCase();
+  if(E.paralelos.some(p => p.prog === pr.id && norm(p.nombre) === norm(nombre))){ toast('Ese curso ya existe'); return; }
+  const hermanos = cursosProg(pr.id);
+  const color = hermanos.length ? colorLibre(COLORES, hermanos.map(p => p.color)) : m.color;
+  const id = 'c' + uid();
+  E.paralelos.push({id, prog:pr.id, nombre, color, horario:[]});
+  E.est[id] = {};
+  guardar(); pintarAjustes(); pintarNav();
+  toast(`Curso agregado: ${m.corto} ${nombre}${temasProg(pr.id).length ? '' : '. Agrega sus temas en ' + m.corto + ' → Temas'}`);
+}
+async function agregarMateria(){
+  const r = await pedirDatos('Nueva asignatura', [
+    {k:'nombre', label:'Nombre', ph:'Ej.: Educación Física', max:30},
+    {k:'icono', label:'Ícono (un emoji)', v:'📘', max:8},
+    {k:'grado', label:'Grado', ph:'Ej.: 1.º', max:12},
+    {k:'par', label:'Paralelo', ph:'Ej.: A', max:6},
+  ], 'Agregar');
+  if(!r) return;
+  if(!r.nombre || !r.grado || !r.par){ toast('Escribe el nombre, el grado y el paralelo'); return; }
+  const color = colorLibre(T2.coloresMateria, E.materias.map(m => m.color));
+  const mid = 'm' + uid(), pid = 'g' + uid(), id = 'c' + uid();
+  const corto = r.nombre.length > 11 ? r.nombre.split(' ')[0].slice(0, 11) : r.nombre;
+  E.materias.push({id:mid, nombre:r.nombre, corto, icono:r.icono || '📘', ico:'libro', color, hicimos:T2.hicimosGenerico.slice()});
+  E.programas.push({id:pid, materia:mid, nombre:r.grado});
+  E.paralelos.push({id, prog:pid, nombre:r.grado + ' ' + r.par.toUpperCase(), color, horario:[]});
+  E.est[id] = {};
+  guardar(); pintarAjustes(); pintarNav();
+  toast(`${r.nombre} agregada. Ponle sus horas en Mi horario y sus temas en la pestaña Temas.`);
+}
+async function quitarCurso(par){
+  const p = parPorId(par); if(!p) return;
+  if(E.clases.some(c => c.par === par) || Object.keys(E.est[par] || {}).length){ toast('Ese curso tiene clases o avance anotado: no se puede quitar'); return; }
+  if(!(await confirmar('¿Quitar el curso?', `Se quita <b>${esc(nombreLargo(par))}</b> y sus horas del horario. Los temas de la asignatura se conservan.`, 'Quitar', true))) return;
+  E.paralelos = E.paralelos.filter(x => x.id !== par);
+  delete E.est[par];
+  guardar(); pintarAjustes(); pintarNav();
+  toast('Curso quitado');
+}
 
 // ---------- Copias ----------
 function descargar(texto, nombre){
@@ -841,24 +1324,26 @@ function descargar(texto, nombre){
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 const aDataURL = b => new Promise((ok, mal) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => mal(r.error); r.readAsDataURL(b); });
+async function compartirArchivo(texto, nombre, titulo){
+  try{
+    const f = new File([texto], nombre, {type:'text/plain'});
+    if(navigator.canShare && navigator.canShare({files:[f]})){ await navigator.share({files:[f], title:titulo}); return 'compartido'; }
+  }catch(e){ if(e && e.name === 'AbortError') return 'cancelado'; }
+  descargar(texto, nombre); return 'descargado';
+}
 async function guardarCopia(conFotos){
   toast('Preparando la copia…');
-  const paquete = {app:'diario-ingles', v:1, generado:new Date().toISOString(), datos:E, fotos:{}};
+  const paquete = {app:'diario-ingles', v:2, generado:new Date().toISOString(), datos:E, fotos:{}};
   if(conFotos){
     for(const id of new Set(E.clases.flatMap(c => c.fotos || []))){
       const b = await FDB.get(id).catch(() => null);
       if(b) paquete.fotos[id] = await aDataURL(b);
     }
   }
-  const texto = JSON.stringify(paquete);
-  const nombre = 'copia-diario-ingles-' + hoyISO() + (conFotos ? '' : '-sin-fotos') + '.txt';
-  let hecho = false;
-  try{
-    const f = new File([texto], nombre, {type:'text/plain'});
-    if(navigator.canShare && navigator.canShare({files:[f]})){ await navigator.share({files:[f], title:'Copia del Diario de Inglés'}); hecho = true; }
-  }catch(e){ if(e && e.name === 'AbortError'){ toast('Copia cancelada'); return; } }
-  if(!hecho){ descargar(texto, nombre); toast('Copia guardada en Descargas: ' + nombre); }
-  else toast('Copia lista. Si elegiste Drive, WhatsApp o Telegram, queda guardada ahí.');
+  const nombre = 'copia-diario-clases-' + hoyISO() + (conFotos ? '' : '-sin-fotos') + '.txt';
+  const r = await compartirArchivo(JSON.stringify(paquete), nombre, 'Copia del Diario de Clases');
+  if(r === 'cancelado'){ toast('Copia cancelada'); return; }
+  toast(r === 'descargado' ? 'Copia guardada en Descargas: ' + nombre : 'Copia lista. Si elegiste Drive, WhatsApp o Telegram, queda guardada ahí.');
   E.ultCopia = ahora(); guardar();
   pintarAjustes();
   if(!pila.length) render();
@@ -871,15 +1356,17 @@ function dataURLaBlob(u){
 }
 async function restaurarDesde(file){
   let p;
-  try{ p = JSON.parse(await file.text()); }catch(e){ toast('Ese archivo no es una copia del Diario de Inglés'); return; }
-  if(!p || p.app !== 'diario-ingles' || !p.datos || !Array.isArray(p.datos.clases)){ toast('Ese archivo no es una copia del Diario de Inglés'); return; }
+  try{ p = JSON.parse(await file.text()); }catch(e){ toast('Ese archivo no es una copia del Diario'); return; }
+  if(!p || p.app !== 'diario-ingles' || !p.datos || !Array.isArray(p.datos.clases)){ toast('Ese archivo no es una copia del Diario'); return; }
   const fecha = p.generado ? fLarga(iso(new Date(p.generado))) : 'fecha desconocida';
   const nF = Object.keys(p.fotos || {}).length;
   const ok = await confirmar('¿Restaurar esta copia?',
-    `La copia es del <b>${esc(fecha)}</b> y tiene <b>${p.datos.clases.length}</b> clases${nF ? ' y ' + nF + ' fotos' : ''}. En este celular hay <b>${E.clases.length}</b> clases.<br><br>Lo de este celular se reemplaza por lo de la copia.`, 'Restaurar', true);
+    `La copia es del <b>${esc(fecha)}</b> y tiene <b>${p.datos.clases.length}</b> clases${nF ? ' y ' + nF + ' fotos' : ''}. En este celular hay <b>${E.clases.length}</b> clases.<br><br>Lo de este celular se reemplaza por lo de la copia.${(!p.datos.v || p.datos.v < 2) ? '<br><br>Es una copia de la versión 1 (solo Inglés): se le agregan las otras asignaturas.' : ''}`, 'Restaurar', true);
   if(!ok) return;
+  const nuevo = normalizar(p.datos);
+  if(!nuevo){ toast('La copia está dañada: no se restauró nada'); return; }
   const viejas = new Set(E.clases.flatMap(c => c.fotos || []));
-  E = p.datos; cargarNormalizar();
+  E = nuevo;
   for(const [id, u] of Object.entries(p.fotos || {})){ try{ await FDB.put(id, dataURLaBlob(u)); }catch(e){} }
   // Las fotos que ya no se usan se borran; las que faltan en una copia sin fotos se conservan si estaban
   const usadas = new Set(E.clases.flatMap(c => c.fotos || []));
@@ -889,24 +1376,38 @@ async function restaurarDesde(file){
   render();
   toast('Copia restaurada');
 }
-function cargarNormalizar(){ localStorage.setItem(CLAVE, JSON.stringify(E)); cargar(); }
+async function bajarV1(){
+  let crudo = null; try{ crudo = localStorage.getItem(CLAVE_ANTES_V2); }catch(e){}
+  if(!crudo){ toast('No hay datos de la versión 1 en este celular'); return; }
+  let datos; try{ datos = JSON.parse(crudo); }catch(e){ toast('La copia de la versión 1 está dañada'); return; }
+  const r = await compartirArchivo(JSON.stringify({app:'diario-ingles', v:1, generado:new Date().toISOString(), datos, fotos:{}}), 'copia-diario-ingles-version-1.txt', 'Datos de la versión 1');
+  if(r === 'descargado') toast('Guardado en Descargas: copia-diario-ingles-version-1.txt');
+}
 
 // ---------- Resumen para enviar ----------
-function textoResumen(){
-  let t = `📘 Inglés — avance al ${fLarga(hoyISO())}\n`;
-  for(const p of E.paralelos){
-    const cl = clasesDe(p.id), nCl = cl.filter(c => c.tipo === 'clase').length, nSin = cl.length - nCl;
-    const term = temasOrden().filter(x => estDe(p.id, x.id) === 'listo').map(x => x.es);
-    const curso = temasOrden().filter(x => estDe(p.id, x.id) === 'curso').map(x => x.es);
-    const sig = siguienteTema(p.id), ult = ultimaClase(p.id);
-    t += `\n*${p.nombre}* (${nCl} ${nCl===1?'clase':'clases'}${nSin ? ', ' + nSin + ' sin clase' : ''})\n`;
-    t += `✅ Terminados: ${term.length ? term.join(', ') : 'ninguno todavía'}\n`;
-    if(curso.length) t += `▶️ En curso: ${curso.join(', ')}\n`;
-    if(sig) t += `⏭️ Sigue: ${sig.es}\n`;
-    if(ult){
-      const tm = ult.temaId ? temaPorId(ult.temaId) : null;
-      t += `📝 Última clase (${fCorta(ult.fecha)}): ${tm ? tm.es : 'sin tema'}${ult.resumen ? ' — ' + ult.resumen : ''}${ult.deber ? '. Deber: ' + ult.deber : ''}\n`;
-    }
+function resumenCurso(p){
+  const cl = clasesDe(p.id), nCl = cl.filter(c => c.tipo === 'clase').length, nSin = cl.length - nCl;
+  const temas = temasProg(p.prog);
+  const term = temas.filter(x => estDe(p.id, x.id) === 'listo').map(x => x.es);
+  const curso = temas.filter(x => estDe(p.id, x.id) === 'curso').map(x => x.es);
+  const sig = siguienteTema(p.id), ult = ultimaClase(p.id), rep = paraRepasar(p.id);
+  let t = `\n*${p.nombre}* (${plural(nCl, 'clase', 'clases')}${nSin ? ', ' + nSin + ' sin clase' : ''})\n`;
+  t += `✅ Terminados: ${!term.length ? 'ninguno todavía' : term.length > 8 ? term.length + ' de ' + temas.length + ' temas (el último: ' + term[term.length - 1] + ')' : term.join(', ')}\n`;
+  if(curso.length) t += `▶️ En curso: ${curso.join(', ')}\n`;
+  if(sig) t += `⏭️ Sigue: ${sig.es}\n`;
+  if(rep.length) t += `🔁 Para repasar: ${rep.map(x => x.es).join(', ')}\n`;
+  if(ult){
+    const tm = ult.temaId ? temaPorId(ult.temaId) : null;
+    t += `📝 Última clase (${fCorta(ult.fecha)}): ${tm ? tm.es : 'sin tema'}${ult.resumen ? ' — ' + ult.resumen.replace(/[.\s]+$/, '') : ''}${ult.deber ? '. Deber: ' + ult.deber : ''}\n`;
+  }
+  return t;
+}
+function textoResumen(mid){
+  const ms = mid ? [matPorId(mid)].filter(Boolean) : materiasActivas();
+  let t = `📘 Avance al ${fLarga(hoyISO())}\n`;
+  for(const m of ms){
+    t += `\n${m.icono} *${m.nombre.toUpperCase()}*`;
+    for(const p of cursosDe(m.id)) t += resumenCurso(p);
   }
   return t.trim();
 }
@@ -927,21 +1428,39 @@ function aplicarTema(){
 // ---------- Acciones ----------
 const ACT = {
   tab(b){ U.tab = b.dataset.tab; window.scrollTo(0, 0); render(); },
+  mas(){
+    const extra = materiasActivas().slice(3);
+    const d = abrirCapa(`<div class="dlg" role="dialog" aria-modal="true"><h3>Más asignaturas</h3>${extra.map(m => `<button class="mat-fila" data-r="${esc(m.id)}" style="--c:${m.color}"><span class="mat-ico">${esc(m.icono)}</span><span class="mat-tx"><b>${esc(m.nombre)}</b></span><span class="chev">›</span></button>`).join('')}
+      <div class="fila"><button class="btn ghost" data-r="">Cerrar</button></div></div>`, {cls:'dlg-fondo'});
+    d.addEventListener('click', e => {
+      const b = e.target.closest('[data-r]');
+      if(b){ const v = b.dataset.r; cerrarCapa(); if(v){ U.tab = v; window.scrollTo(0, 0); render(); } }
+      else if(e.target === d) cerrarCapa();
+    });
+  },
+  seg(b){ U.seg[U.tab] = b.dataset.v; render(); },
+  prog(b){ U.prog[U.tab] = b.dataset.v; render(); },
+  uni(b){ const k = b.dataset.k; U.abiertas[k] = b.getAttribute('aria-expanded') !== 'true'; render(); },
   cerrar(){ cerrarCapa(); },
   ajustes(){ abrirAjustes(); },
-  anotar(b){ abrirForm(null, b.dataset.par); },
-  verDiario(b){ U.tab = 'avance'; U.avVista = 'diario'; U.diarioPar = b.dataset.par; window.scrollTo(0, 0); render(); },
-  avVista(b){ U.avVista = b.dataset.v; render(); },
-  diarioPar(b){ U.diarioPar = b.dataset.par; render(); },
+  horario(){ abrirHorario(); },
+  anotar(b){ abrirForm(null, b.dataset.par, U.tab === 'hoy' ? null : U.tab, b.dataset.hora); },
+  verDiario(b){ const m = matDePar(b.dataset.par); if(!m) return; U.tab = m.id; U.seg[m.id] = 'diario'; U.diarioPar[m.id] = b.dataset.par; window.scrollTo(0, 0); render(); },
+  diarioPar(b){ U.diarioPar[U.tab] = b.dataset.par; render(); },
   ciclo(b){
     const par = b.dataset.par, tema = b.dataset.tema, s = estDe(par, tema);
     const n = s === '' ? 'curso' : s === 'curso' ? 'listo' : '';
     E.est[par] = E.est[par] || {};
     if(n) E.est[par][tema] = n; else delete E.est[par][tema];
     guardar(); render();
-    toast(`${nombrePar(par)} · ${temaPorId(tema).es}: ${textoEst(n)}`);
+    toast(`${nombreLargo(par)} · ${temaPorId(tema).es}: ${textoEst(n)}`);
   },
-  resumen(){ compartirTexto(textoResumen()); },
+  async revisarDeber(b){
+    const c = E.clases.find(x => x.id === b.dataset.id); if(!c) return;
+    if(!(await confirmar('¿Ya revisaste este deber?', `<b>${esc(nombreLargo(c.par))}</b> · ${esc(fCorta(c.fecha))}<br>«${esc(c.deber)}»`, 'Sí, ya lo revisé'))) return;
+    c.deberRev = true; guardar(); render(); toast('Deber marcado como revisado');
+  },
+  resumen(b){ compartirTexto(textoResumen(b.dataset.m || '')); },
   abrirTema(b){ abrirTema(b.dataset.id); },
   hablar(b){ hablar(b.dataset.t); },
   repetir(b){ abrirRepetir(b.dataset.id); },
@@ -958,9 +1477,12 @@ const ACT = {
     const t = temaPorId(b.dataset.id), v = ($('#tVideo') || {}).value || '';
     const limpio = v.trim();
     if(limpio && !/^https?:\/\//i.test(limpio)){ toast('Pega un enlace que empiece con https://'); return; }
-    t.video = limpio; guardar(); pintarTema($$('#capas .hoja').filter(x => x.dataset.tema).pop()); toast(limpio ? 'Enlace guardado' : 'Enlace quitado');
+    t.video = limpio; guardar(); pintarTema(hojaCon('tema')); toast(limpio ? 'Enlace guardado' : 'Enlace quitado');
   },
-  editarTema(b){ abrirEditarTema(b.dataset.id); },
+  editarTema(b){ abrirEditarTema(b.dataset.id, b.dataset.prog); },
+  voyAqui(b){ abrirVoyAqui(b.dataset.prog, b.dataset.par); },
+  vPar(b){ if(V){ V.par = b.dataset.par; pintarVoyAqui(); } },
+  vElegir(b){ voyElegir(b.dataset.id); },
   // Escuchar y repetir
   rPlay(){
     if(!R) return;
@@ -992,16 +1514,20 @@ const ACT = {
   // Formulario de clase
   fPar(b){
     leerForm();
-    const id = b.dataset.par;
-    if(F.id){ F.pars = [id]; }
+    const id = b.dataset.par, p = parPorId(id), p0 = parPorId(F.pars[0]);
+    const mismoGrado = p0 && p0.prog === p.prog;
+    if(F.id){ F.pars = [id]; if(!mismoGrado){ F.temaId = ''; F.terminado = false; } }
     else if(F.pars.includes(id)) F.pars = F.pars.filter(x => x !== id);
+    else if(p0 && !mismoGrado){ F.pars = [id]; F.temaManual = false; }
     else F.pars.push(id);
+    if(p0 && !mismoGrado){ const m = matDePar(id); F.hicimos = F.hicimos.filter(x => m && m.hicimos.includes(x)); }
     if(!F.temaManual && !F.id) F.temaId = F.pars.length ? temaSugerido(F.pars[0]) : '';
     pintarForm();
   },
   fTipo(b){ leerForm(); F.tipo = b.dataset.v; pintarForm(); },
   fMotivo(b){ leerForm(); F.motivo = F.motivo === b.dataset.v ? '' : b.dataset.v; pintarForm(); },
   fHice(b){ leerForm(); const v = b.dataset.v; F.hicimos = F.hicimos.includes(v) ? F.hicimos.filter(x => x !== v) : F.hicimos.concat(v); pintarForm(); },
+  fComo(b){ leerForm(); F.como = F.como === b.dataset.v ? '' : b.dataset.v; pintarForm(); },
   fCerrar(b){ F.cerrar[b.dataset.k] = b.checked; },
   fRevisar(b){ F.revisar[b.dataset.id] = b.checked; },
   fFoto(b){ leerForm(); const i = b.dataset.src === 'camara' ? $('#inFoto') : $('#inGaleria'); i.value = ''; i.click(); },
@@ -1012,7 +1538,7 @@ const ACT = {
   async borrarClase(){
     if(!F || !F.id) return;
     const id = F.id;
-    if(!(await confirmar('¿Eliminar este registro?', 'Se borra la clase y sus fotos. El avance del tema no cambia; si hace falta, corrígelo en el Mapa de temas.', 'Eliminar', true))) return;
+    if(!(await confirmar('¿Eliminar este registro?', 'Se borra la clase y sus fotos. El avance del tema no cambia; si hace falta, corrígelo en el mapa de Temas.', 'Eliminar', true))) return;
     const c = E.clases.find(x => x.id === id);
     E.clases = E.clases.filter(x => x.id !== id);
     guardar();
@@ -1028,11 +1554,14 @@ const ACT = {
   eProbar(b){ leerTema(); const x = T[b.dataset.lista][Number(b.dataset.i)]; if(x && x.en.trim()) hablar(x.en.trim()); else toast('Escribe primero la palabra en inglés'); },
   eMover(b){
     leerTema();
-    const lista = temasOrden(), i = lista.findIndex(t => t.id === T.id), j = i + Number(b.dataset.d);
-    if(j < 0 || j >= lista.length) return;
-    [lista[i], lista[j]] = [lista[j], lista[i]];
-    lista.forEach((t, k) => { t.orden = k; });
-    guardar(); pintarEditarTema(); toast('Orden cambiado');
+    const lista = temasProg(T.prog), i = lista.findIndex(t => t.id === T.id), j = i + Number(b.dataset.d);
+    if(i < 0 || j < 0 || j >= lista.length) return;
+    const t = lista[i], vecino = lista[j];
+    if((vecino.unidad || '') !== (t.unidad || '')){
+      // Al pasar el borde de una unidad, el tema entra a la unidad vecina
+      t.unidad = vecino.unidad || ''; T.unidad = t.unidad;
+    } else { [lista[i], lista[j]] = [lista[j], lista[i]]; reordenar(T.prog, lista); }
+    guardar(); pintarEditarTema(); render(); toast(t.unidad ? 'Ahora está en ' + t.unidad : 'Orden cambiado');
   },
   async eBorrar(){
     const t = temaPorId(T.id); if(!t) return;
@@ -1045,27 +1574,32 @@ const ACT = {
     render(); toast('Tema eliminado');
   },
   guardarTema(){ guardarTema(); },
+  // Horario
+  hCelda(b){ elegirCursoCelda(Number(b.dataset.dia), b.dataset.hora); },
+  agregarPeriodo(){
+    const ult = E.periodos.length ? minutos(E.periodos[E.periodos.length - 1]) : 7 * 60 - 45;
+    let h = aHora(ult + 45);
+    while(E.periodos.includes(h)) h = aHora(minutos(h) + 5);
+    E.periodos.push(h); E.periodos.sort((a, b) => minutos(a) - minutos(b));
+    guardar(); pintarHorario(); toast('Período agregado a las ' + h + '. Cambia la hora si hace falta.');
+  },
+  async quitarPeriodo(b){
+    const i = Number(b.dataset.i), h = E.periodos[i];
+    const n = E.paralelos.reduce((s, p) => s + p.horario.filter(x => x.hora === h).length, 0);
+    if(n && !(await confirmar('¿Quitar el período?', `A las ${esc(h)} tienes ${plural(n, 'clase', 'clases')} en el horario. Se quitan del horario (lo anotado no se toca).`, 'Quitar', true))) return;
+    E.periodos.splice(i, 1);
+    for(const p of E.paralelos) p.horario = p.horario.filter(x => x.hora !== h);
+    guardar(); pintarHorario();
+  },
   // Ajustes
-  agregarHora(b){
-    const p = parPorId(b.dataset.par), d = $(`[data-dia-de="${p.id}"]`), h = $(`[data-hora-de="${p.id}"]`);
-    const dia = Number(d.value), hora = h.value;
-    if(!hora){ toast('Elige la hora'); return; }
-    if(p.horario.some(x => x.dia === dia && x.hora === hora)){ toast('Esa hora ya está'); return; }
-    p.horario.push({dia, hora}); guardar(); pintarAjustes(); toast(`${p.nombre}: ${DIAS[dia]} ${hora}`);
-  },
-  quitarHora(b){ const p = parPorId(b.dataset.par); p.horario = p.horario.filter(x => !(x.dia === Number(b.dataset.dia) && x.hora === b.dataset.hora)); guardar(); pintarAjustes(); },
-  agregarPar(){
-    const usados = new Set(E.paralelos.map(p => p.id));
-    const letra = 'ABCDEFGH'.split('').find(l => !usados.has(l));
-    if(!letra){ toast('Ya no hay más letras disponibles'); return; }
-    E.paralelos.push({id:letra, nombre:'7.º ' + letra, color:COLORES[E.paralelos.length % COLORES.length], horario:[]});
-    E.est[letra] = {};
-    guardar(); pintarAjustes(); toast('Paralelo agregado. Puedes cambiarle el nombre.');
-  },
+  agregarCurso(b){ agregarCurso(b.dataset.m); },
+  agregarMateria(){ agregarMateria(); },
+  quitarCurso(b){ quitarCurso(b.dataset.par); },
   aVel(b){ E.ajustes.vel = Number(b.dataset.v); guardar(); pintarAjustes(); hablar('Listen and repeat.'); },
   aTema(b){ E.ajustes.tema = b.dataset.v; guardar(); aplicarTema(); pintarAjustes(); },
   copia(b){ guardarCopia(b.dataset.fotos === '1'); },
   restaurar(){ const i = $('#inCopia'); i.value = ''; i.click(); },
+  bajarV1(){ bajarV1(); },
   async actualizar(){
     try{
       const ks = await caches.keys();
@@ -1131,6 +1665,12 @@ $('#inCopia').addEventListener('change', e => { const f = e.target.files && e.ta
 // ---------- Arranque ----------
 cargar();
 aplicarTema();
+if(HAY_VOZ){
+  cargarVoces();
+  const alCargar = () => { const antes = VOZ.lista.length; cargarVoces(); if(!antes && U.tab === 'ing' && !pila.length) render(); };
+  speechSynthesis.addEventListener ? speechSynthesis.addEventListener('voiceschanged', alCargar) : (speechSynthesis.onvoiceschanged = alCargar);
+  setTimeout(() => { if(!VOZ.cargada){ VOZ.cargada = true; if(U.tab === 'ing' && !pila.length) render(); } }, 2500);
+}
 try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); }catch(e){}
 if(window.matchMedia) window.matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', aplicarTema);
 render();

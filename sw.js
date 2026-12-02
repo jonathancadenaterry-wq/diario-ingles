@@ -1,8 +1,8 @@
 /* Guarda la app en el celular para que abra sin internet.
    Con internet trae la versión nueva; sin internet, o si la red tarda más de 4 segundos, usa la copia guardada.
    Solo toca sus propias copias (las que empiezan con «di-»): en el mismo sitio vive también Cuentas de la casa. */
-const VERSION = 'di-v1';
-const ARCHIVOS = ['./', './index.html', './contenido.js?v=1', './app.js?v=1', './manifest.webmanifest', './icono-192.png', './icono-512.png'];
+const VERSION = 'di-v2';
+const ARCHIVOS = ['./', './index.html', './contenido.js?v=2', './temarios.js?v=2', './app.js?v=2', './manifest.webmanifest', './icono-192.png', './icono-512.png'];
 
 function guardarTodo(){
   return caches.open(VERSION).then(c => c.addAll(ARCHIVOS.map(u => new Request(u, {cache: 'reload'}))));

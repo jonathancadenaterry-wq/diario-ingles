@@ -1,7 +1,7 @@
 {
-  "name": "Diario de Inglés",
-  "short_name": "Inglés",
-  "description": "Avance de Inglés por paralelo, con audio y pronunciación figurada",
+  "name": "Diario de Clases",
+  "short_name": "Diario",
+  "description": "Avance de clases por asignatura y curso",
   "lang": "es",
   "start_url": "./",
   "scope": "./",
