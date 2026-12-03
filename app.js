@@ -2,8 +2,10 @@
 /* Diario de Clases — avance de cada asignatura y curso: Inglés, Matemática, ECA y Estudios Sociales.
    Todo se guarda en este celular: el texto en localStorage y las fotos en IndexedDB.
    La versión 1 era solo de Inglés. Al abrir la 2 se agregan las otras asignaturas sin tocar lo ya anotado,
-   y antes se guarda aparte una copia intacta de los datos de la versión 1. */
-const VERSION_APP = 2;
+   y antes se guarda aparte una copia intacta de los datos de la versión 1.
+   La versión 3 agrega las ideas para adelantar (con documentos), el envío del diario a Jarvis por Telegram
+   y la recepción de archivos compartidos desde otras apps. No cambia nada de lo ya anotado. */
+const VERSION_APP = 3;
 const CLAVE = 'diario_ingles_v1';               // la misma clave de la versión 1: así no se pierde nada
 const CLAVE_ANTES_V2 = 'diario_ingles_antes_de_v2';
 const C = CONTENIDO, T2 = TEMARIOS;
@@ -103,7 +105,7 @@ function estadoInicial(){
   const X = {v:2, materias:[], programas:[],
     paralelos:['A','B','C'].map((l, i) => ({id:l, prog:'ing7', nombre:'7.º ' + l, color:COLORES[i], horario:[]})),
     temas:temasIngles(), est:{}, clases:[], periodos:T2.periodos.slice(), trimestres:T2.trimestres.map(t => ({...t})),
-    ajustes:{vel:0.9, pausa:3, veces:1, voz:'', tema:'auto'}, ultCopia:0, creado:ahora()};
+    ajustes:{vel:0.9, pausa:3, veces:1, voz:'', tema:'auto'}, ultCopia:0, ideas:[], ultJarvis:0, creado:ahora()};
   sembrarV2(X);
   return X;
 }
@@ -124,6 +126,14 @@ function normalizar(X){
   for(const m of X.materias) if(!Array.isArray(m.hicimos)) m.hicimos = T2.hicimosGenerico.slice();
   if(!Array.isArray(X.periodos) || !X.periodos.length) X.periodos = T2.periodos.slice();
   if(!Array.isArray(X.trimestres) || !X.trimestres.length) X.trimestres = T2.trimestres.map(t => ({...t}));
+  // Versión 3: ideas para adelantar y envío a Jarvis (se agregan vacías; nada de lo anterior cambia)
+  X.ideas = Array.isArray(X.ideas) ? X.ideas : [];
+  for(const i of X.ideas){
+    i.docs = Array.isArray(i.docs) ? i.docs : []; i.material = Array.isArray(i.material) ? i.material : [];
+    if(!(i.estado in ESTADOS_IDEA)) i.estado = 'nueva';
+    i.titulo = i.titulo || ''; i.que = i.que || ''; i.para = i.para || ''; i.temaId = i.temaId || '';
+  }
+  X.ultJarvis = X.ultJarvis || 0;
   return X;
 }
 let E;
@@ -274,32 +284,39 @@ function lineaTrimestre(){
   return `${ORD(t.n)} trimestre · ${sem <= 1 ? 'última semana' : 'quedan ' + sem + ' semanas'} (termina el ${aFecha(t.fin).getDate()} ${MESES_C[aFecha(t.fin).getMonth()]})`;
 }
 
-// ---------- Fotos (IndexedDB) ----------
-const FDB = {
-  _db:null,
-  abrir(){
-    if(this._db) return Promise.resolve(this._db);
+// ---------- Fotos y documentos (IndexedDB) ----------
+// La base tiene tres cajones: «fotos» (pizarrón), «docs» (documentos de las ideas) y «entrada»
+// (archivos que llegan desde otras apps con Compartir → Diario; los deja ahí el service worker).
+// sw.js abre la misma base: si cambia la versión, hay que cambiarla en los dos archivos.
+const BD_NOMBRE = 'diario_ingles_fotos', BD_VERSION = 2;
+let BD = null;
+function abrirBD(){
+  if(BD) return Promise.resolve(BD);
+  return new Promise((ok, mal) => {
+    const r = indexedDB.open(BD_NOMBRE, BD_VERSION);
+    r.onupgradeneeded = () => { for(const s of ['fotos', 'docs', 'entrada']) if(!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s); };
+    r.onsuccess = () => { BD = r.result; BD.onversionchange = () => { try{ BD.close(); }catch(e){} BD = null; }; ok(BD); };
+    r.onerror = () => mal(r.error);
+  });
+}
+function almacen(nombre){
+  const tx = async (modo, fn) => {
+    const db = await abrirBD();
     return new Promise((ok, mal) => {
-      const r = indexedDB.open('diario_ingles_fotos', 1);
-      r.onupgradeneeded = () => r.result.createObjectStore('fotos');
-      r.onsuccess = () => { this._db = r.result; ok(r.result); };
-      r.onerror = () => mal(r.error);
-    });
-  },
-  async tx(modo, fn){
-    const db = await this.abrir();
-    return new Promise((ok, mal) => {
-      const t = db.transaction('fotos', modo), req = fn(t.objectStore('fotos'));
+      const t = db.transaction(nombre, modo), req = fn(t.objectStore(nombre));
       t.oncomplete = () => ok(req ? req.result : undefined);
       t.onerror = () => mal(t.error); t.onabort = () => mal(t.error);
     });
-  },
-  put(id, blob){ return this.tx('readwrite', s => s.put(blob, id)); },
-  get(id){ return this.tx('readonly', s => s.get(id)); },
-  del(id){ return this.tx('readwrite', s => s.delete(id)); },
-  claves(){ return this.tx('readonly', s => s.getAllKeys()); },
-  vaciar(){ return this.tx('readwrite', s => s.clear()); },
-};
+  };
+  return {
+    put:(id, blob) => tx('readwrite', s => s.put(blob, id)),
+    get:id => tx('readonly', s => s.get(id)),
+    del:id => tx('readwrite', s => s.delete(id)),
+    claves:() => tx('readonly', s => s.getAllKeys()),
+    vaciar:() => tx('readwrite', s => s.clear()),
+  };
+}
+const FDB = almacen('fotos'), DDB = almacen('docs'), EDB = almacen('entrada');
 const URLS = {};
 async function urlFoto(id){
   if(URLS[id]) return URLS[id];
@@ -310,19 +327,81 @@ async function urlFoto(id){
 function cargarFotos(raiz){
   $$('img[data-foto]', raiz).forEach(async img => { const u = await urlFoto(img.dataset.foto); if(u) img.src = u; else img.alt = 'Foto no encontrada'; });
 }
-async function comprimir(file){
+// Achica una foto. Las del pizarrón van a 1600 px; las páginas de libro a 2000 px para que se lea la letra.
+async function comprimir(file, max = 1600, calidad = 0.78){
   try{
     const bmp = await createImageBitmap(file, {imageOrientation:'from-image'});
-    const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
     const cv = document.createElement('canvas');
     cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
     cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
-    return await new Promise(r => cv.toBlob(b => r(b || file), 'image/jpeg', 0.78));
+    return await new Promise(r => cv.toBlob(b => r(b || file), 'image/jpeg', calidad));
   }catch(e){ return file; }
 }
 async function limpiarFotos(ids){
   const usadas = new Set(E.clases.flatMap(c => c.fotos || []));
   for(const id of ids) if(!usadas.has(id)){ await FDB.del(id).catch(() => {}); if(URLS[id]){ URL.revokeObjectURL(URLS[id]); delete URLS[id]; } }
+}
+
+// ---------- Ideas para adelantar (datos) ----------
+// Una idea = un tema futuro que Jonathan quiere ir preparando, con lo que quiere que Jarvis le haga
+// y, si hace falta, documentos (foto de la página del libro, PDF, Word).
+const MATERIALES = ['Ficha', 'Guion de clase', 'Juego', 'Evaluación', 'Planificación', 'Material para imprimir'];
+const ESTADOS_IDEA = {nueva:['Por enviar', 'warn'], enviada:['Enviada a Jarvis', ''], lista:['✓ Material listo', 'ok'], archivada:['Archivada', 'gris']};
+const ORDEN_IDEA = {nueva:0, enviada:1, lista:2, archivada:3};
+// Telegram no deja que un bot descargue archivos de más de 20 MB
+const LIMITE_TG = 20 * 1048576;
+const ideaPorId = id => E.ideas.find(i => i.id === id);
+const progNombre = pid => { const p = progPorId(pid), m = p ? matPorId(p.materia) : null; return p ? (m ? m.corto + ' ' : '') + p.nombre : '(grado borrado)'; };
+const progColor = pid => { const m = matDeProg(pid); return m ? m.color : '#888'; };
+const matDeIdea = i => matDeProg(i.prog) || {};
+const tituloIdea = i => i.titulo || (i.temaId && temaPorId(i.temaId) ? temaPorId(i.temaId).es : 'Idea sin título');
+function ordenIdeas(l){
+  return l.slice().sort((a, b) => (ORDEN_IDEA[a.estado] - ORDEN_IDEA[b.estado]) || (a.para || '9999').localeCompare(b.para || '9999') || (b.creado - a.creado));
+}
+function ideasActivas(mid){ return ordenIdeas(E.ideas.filter(i => i.estado !== 'archivada' && (!mid || matDeIdea(i).id === mid))); }
+function tamTxt(n){ n = n || 0; return n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
+function icoDoc(tipo, nombre){
+  const t = (tipo || '') + ' ' + (nombre || '').toLowerCase();
+  return /pdf/.test(t) ? '📄' : /image|\.jpe?g|\.png|\.webp/.test(t) ? '🖼️' : /word|\.docx?\b/.test(t) ? '📝' : /presentation|powerpoint|\.pptx?\b/.test(t) ? '📊' : /sheet|excel|\.xlsx?\b/.test(t) ? '📈' : '📎';
+}
+// Chrome en Android solo deja compartir fotos, PDF, texto, audio y video. Word, PowerPoint o Excel
+// se guardan igual, pero para mandarlos a Jarvis hay que hacerlo a mano desde la app Archivos.
+function compartible(tipo, nombre){
+  return /^(image\/(jpeg|png|webp|gif)|application\/pdf|text\/plain|audio\/|video\/)/.test(tipo || '') || (!tipo && /\.(pdf|jpe?g|png|webp|gif|txt)$/i.test(nombre || ''));
+}
+// Guarda un archivo en el cajón de documentos. Las fotos grandes se achican (2000 px) para que pesen poco.
+async function guardarDoc(f, nombre){
+  let b = f, n = (nombre || f.name || '').trim();
+  const esFoto = /^image\//.test(f.type || '');
+  if(!n) n = (esFoto ? 'pagina-' : 'documento-') + hoyISO() + '-' + uid().slice(-4) + (esFoto ? '.jpg' : '');
+  if(esFoto && (f.size > 600 * 1024 || !/jpeg|png|webp|gif/.test(f.type))){
+    b = await comprimir(f, 2000, 0.85);
+    if(b !== f) n = n.replace(/\.[a-z0-9]{2,5}$/i, '') + '.jpg';
+  }
+  const id = 'd' + uid();
+  await DDB.put(id, b);
+  return {id, nombre:n, tipo:b.type || f.type || '', tam:b.size || 0, enviado:false};
+}
+// Borra del celular los documentos que ya no usa ninguna idea
+async function borrarDocs(ids){
+  const usados = new Set(E.ideas.flatMap(i => (i.docs || []).map(x => x.id)));
+  for(const id of ids) if(!usados.has(id)) await DDB.del(id).catch(() => {});
+}
+// Próxima fecha (desde mañana) en que hay clase de ese grado según el horario
+function proximaClaseDe(pid){
+  const dias = new Set(cursosProg(pid).flatMap(p => p.horario.map(h => h.dia)));
+  if(!dias.size) return '';
+  const d = new Date();
+  for(let k = 1; k <= 7; k++){ const x = new Date(d.getFullYear(), d.getMonth(), d.getDate() + k); if(dias.has(x.getDay())) return iso(x); }
+  return '';
+}
+const hhmm = d => String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+function cuandoTxt(ms){
+  const d = new Date(ms), ayer = new Date(); ayer.setDate(ayer.getDate() - 1);
+  if(iso(d) === hoyISO()) return 'hoy a las ' + hhmm(d);
+  if(iso(d) === iso(ayer)) return 'ayer a las ' + hhmm(d);
+  return 'el ' + fCorta(iso(d));
 }
 
 // ---------- Voz (Inglés) ----------
@@ -488,6 +567,8 @@ function vHoy(){
       <div class="hoy-lista">${bloquesDelDia(pd.dia).map(x => filaHoy(x, true)).join('')}</div>` : ''}</section>`;
   }
   h += pendientesHTML();
+  h += jarvisHTML();
+  h += ideasHoyHTML();
   h += `<h3 class="sec-tit">Por asignatura</h3>`;
   for(const m of materiasActivas()) h += filaMateria(m);
   h += `<button class="btn ghost full" data-act="resumen" data-m="">📤 Enviar resumen de todas las asignaturas</button>`;
@@ -527,6 +608,35 @@ function pendientesHTML(){
   return `<section class="card"><h3>Pendientes</h3><div class="pend-lista">${items.slice(0, 8).map(x => x[1]).join('')}</div>
     ${items.some(x => x[0]) ? '<div class="peq muted">Toca un deber cuando ya lo revisaste.</div>' : ''}</section>`;
 }
+// Aviso de lo que Jarvis todavía no tiene (clases anotadas o ideas nuevas desde el último envío)
+function jarvisHTML(){
+  const desde = E.ultJarvis || 0;
+  const nCl = E.clases.filter(c => (c.mod || c.creado || 0) > desde).length;
+  const nId = E.ideas.filter(i => i.estado === 'nueva').length;
+  if(!nCl && !nId) return desde ? `<div class="tri">🤖 Jarvis está al día · último envío ${esc(cuandoTxt(desde))}</div>` : '';
+  const partes = [nCl ? plural(nCl, 'clase anotada', 'clases anotadas') : '', nId ? plural(nId, 'idea nueva', 'ideas nuevas') : ''].filter(Boolean);
+  return `<div class="aviso jarvis"><div>🤖 <b>Jarvis todavía no tiene:</b> ${partes.join(' y ')}. ${desde ? 'Último envío ' + esc(cuandoTxt(desde)) + '.' : 'Aún no le envías el diario.'}</div>
+    <div class="fila"><button class="btn sm" data-act="enviarJarvis">📨 Enviar a Jarvis</button></div></div>`;
+}
+function ideaHTML(i){
+  const [eTxt, eCls] = ESTADOS_IDEA[i.estado] || ESTADOS_IDEA.nueva;
+  const vencida = i.para && i.para < hoyISO() && (i.estado === 'nueva' || i.estado === 'enviada');
+  const extra = (i.material || []).map(x => `<span>${esc(x)}</span>`).join('') +
+    (i.para ? `<span class="${vencida ? 'd' : ''}">Para: ${esc(fCorta(i.para))}</span>` : '') +
+    ((i.docs || []).length ? `<span>📎 ${i.docs.length}</span>` : '');
+  return `<button class="reg idea" data-act="abrirIdea" data-id="${esc(i.id)}">
+    <div class="reg-cab"><span class="badge sm" style="background:${progColor(i.prog)}">${esc(progNombre(i.prog))}</span><span class="tag ${eCls}">${esc(eTxt)}</span></div>
+    <div class="t">💡 ${esc(tituloIdea(i))}</div>
+    ${i.que ? `<div class="r">${esc(i.que)}</div>` : ''}
+    ${extra ? `<div class="mini-chips">${extra}</div>` : ''}</button>`;
+}
+function ideasHoyHTML(){
+  const act = ideasActivas();
+  return `<section class="card"><div class="card-cab"><h3>💡 Ideas para adelantar</h3>${act.length ? `<span class="tag gris">${act.length}</span>` : ''}</div>
+    ${act.length ? `<div class="lista-ideas">${act.slice(0, 3).map(ideaHTML).join('')}</div>`
+      : '<div class="peq muted">Anota los temas que quieres ir preparando. Puedes adjuntar la foto de la página, un PDF o un Word, y Jarvis te prepara un borrador.</div>'}
+    <div class="${E.ideas.length ? 'fila2' : ''}"><button class="btn sm soft ${E.ideas.length ? '' : 'full'}" data-act="nuevaIdea">＋ Nueva idea</button>${E.ideas.length ? `<button class="btn sm ghost" data-act="verIdeas">Ver todas${E.ideas.length > 3 ? ' (' + E.ideas.length + ')' : ''}</button>` : ''}</div></section>`;
+}
 function filaMateria(m){
   const cs = cursosDe(m.id);
   return `<button class="mat-fila" data-act="tab" data-tab="${esc(m.id)}" style="--c:${m.color}">
@@ -541,10 +651,11 @@ function vMateria(m){
   const cs = cursosDe(m.id), seg = segDe(m.id);
   let h = `<div class="top"><div><h1>${esc(m.icono)} ${esc(m.nombre)}</h1><div class="sub">${cs.map(p => esc(p.nombre)).join(' · ')}</div></div>
     <button class="icon-btn" data-act="ajustes" aria-label="Ajustes">${IC.engr}</button></div>`;
-  const segs = [['cursos','Cursos'],['temas','Temas'],['diario','Diario']].concat(m.id === 'ing' ? [['frases','Frases']] : []);
+  const segs = [['cursos','Cursos'],['temas','Temas'],['diario','Diario'],['ideas','Ideas']].concat(m.id === 'ing' ? [['frases','Frases']] : []);
   h += `<div class="seg" role="tablist">${segs.map(([v, n]) => `<button role="tab" aria-selected="${seg===v}" class="${seg===v?'on':''}" data-act="seg" data-v="${v}">${n}</button>`).join('')}</div>`;
   if(seg === 'temas') h += vTemas(m);
   else if(seg === 'diario') h += vDiario(m, cs);
+  else if(seg === 'ideas') h += vIdeas(m);
   else if(seg === 'frases' && m.id === 'ing') h += vFrases();
   else h += vCursos(m, cs);
   return h;
@@ -652,6 +763,15 @@ function vDiario(m, cs){
   }
   return h;
 }
+function vIdeas(m){
+  const todas = ordenIdeas(E.ideas.filter(i => matDeIdea(i).id === m.id));
+  const act = todas.filter(i => i.estado !== 'archivada'), arch = todas.filter(i => i.estado === 'archivada');
+  let h = `<button class="btn soft full" data-act="nuevaIdea" data-m="${esc(m.id)}">＋ Nueva idea de ${esc(m.corto)}</button>`;
+  if(!todas.length) h += `<div class="vacio">Todavía no hay ideas de ${esc(m.corto)}.<br>Anota un tema que quieras ir preparando y, si quieres, adjunta la página del libro o un documento.</div>`;
+  h += act.map(ideaHTML).join('');
+  if(arch.length) h += `<details class="plega"><summary>📦 Archivadas (${arch.length})</summary><div class="dentro lista-ideas">${arch.map(ideaHTML).join('')}</div></details>`;
+  return h;
+}
 function registroHTML(c){
   const t = c.temaId ? temaPorId(c.temaId) : null;
   const titulo = c.tipo === 'sin' ? `No hubo clase${c.motivo ? ' · ' + esc(c.motivo) : ''}` : t ? `${esc(t.icono)} ${esc(t.es)}` : (c.temaId ? '(tema borrado)' : 'Clase sin tema');
@@ -664,6 +784,7 @@ function registroHTML(c){
     <div class="t">${titulo}</div>
     ${chips ? `<div class="mini-chips">${chips}</div>` : ''}
     ${c.resumen ? `<div class="r">${esc(c.resumen)}</div>` : ''}
+    ${c.funciono ? `<div class="r"><b>Funcionó:</b> ${esc(c.funciono)}</div>` : ''}
     ${c.proximo ? `<div class="r"><b>Próxima:</b> ${esc(c.proximo)}</div>` : ''}
     ${extra ? `<div class="mini-chips">${extra}</div>` : ''}</button>`;
 }
@@ -843,14 +964,14 @@ function abrirForm(id, parPre, mid, horaPre){
   if(id && !c) return;
   if(c){
     F = {id:c.id, pars:[c.par], fecha:c.fecha, tipo:c.tipo, motivo:c.motivo || '', temaId:c.temaId || '', terminado:estDe(c.par, c.temaId) === 'listo',
-      hora:c.hora || '', hicimos:(c.hicimos || []).slice(), como:c.como || '', resumen:c.resumen || '', deber:c.deber || '', proximo:c.proximo || '', fotos:(c.fotos || []).slice(),
-      nuevas:[], quitadas:[], cerrar:{}, revisar:{}, temaManual:true};
+      hora:c.hora || '', hicimos:(c.hicimos || []).slice(), como:c.como || '', resumen:c.resumen || '', funciono:c.funciono || '', deber:c.deber || '', proximo:c.proximo || '', fotos:(c.fotos || []).slice(),
+      nuevas:[], quitadas:[], cerrar:{}, revisar:{}, temaManual:true, pedir:false};
   } else {
     const bm = parPre ? null : bloqueDelMomento(mid);
     let p = parPre || (bm && bm.par), hora = parPre ? horaPre || '' : bm ? bm.hora : '';
     if(!p && mid){ const cs = cursosDe(mid); if(cs.length === 1) p = cs[0].id; }
     F = {id:null, pars:p ? [p] : [], horaPar:p || '', hora, fecha:hoyISO(), tipo:'clase', motivo:'', temaId:p ? temaSugerido(p) : '', terminado:false,
-      hicimos:[], como:'', resumen:'', deber:'', proximo:'', fotos:[], nuevas:[], quitadas:[], cerrar:{}, revisar:{}, temaManual:false};
+      hicimos:[], como:'', resumen:'', funciono:'', deber:'', proximo:'', fotos:[], nuevas:[], quitadas:[], cerrar:{}, revisar:{}, temaManual:false, pedir:false};
   }
   const d = abrirCapa('', {alCerrar:() => {
     if(F && !F.guardado && F.nuevas.length) limpiarFotos(F.nuevas);
@@ -866,9 +987,10 @@ function leerForm(){
   if(!F) return;
   const v = s => { const e = document.getElementById(s); return e ? e.value : null; };
   const fe = v('fFecha'); if(fe !== null) F.fecha = fe;
-  for(const [k, s] of [['resumen','fResumen'],['deber','fDeber'],['proximo','fProximo']]){ const x = v(s); if(x !== null) F[k] = x; }
+  for(const [k, s] of [['resumen','fResumen'],['funciono','fFunciono'],['deber','fDeber'],['proximo','fProximo']]){ const x = v(s); if(x !== null) F[k] = x; }
   const tm = v('fTema'); if(tm !== null) F.temaId = tm;
   const tr = document.getElementById('fTerminado'); if(tr) F.terminado = tr.checked;
+  const pd = document.getElementById('fPedir'); if(pd) F.pedir = pd.checked;
 }
 function opcionesTemas(pid, sel, par){
   let h = '', abierto = false, u = null;
@@ -910,7 +1032,8 @@ function pintarForm(){
     const lista = (m0 && m0.hicimos) || T2.hicimosGenerico;
     h += `<div class="campo"><span class="lbl">¿Qué hicimos?</span><div class="chips">${lista.concat(F.hicimos.filter(x => !lista.includes(x))).map(x => `<button class="chip ${F.hicimos.includes(x)?'on':''}" data-act="fHice" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div></div>
       <div class="campo"><span class="lbl">¿Cómo les fue? (opcional)</span><div class="chips">${T2.como.map(([v, e, n]) => `<button class="chip ${F.como===v?'on':''}" data-act="fComo" data-v="${v}">${e} ${esc(n)}</button>`).join('')}</div></div>
-      <div class="campo con-mic"><label for="fResumen">Resumen de la clase</label><textarea id="fResumen" placeholder="${esc(ph.resumen)}">${esc(F.resumen)}</textarea>${micBtn('fResumen', 32)}</div>`;
+      <div class="campo con-mic"><label for="fResumen">Resumen de la clase</label><textarea id="fResumen" placeholder="${esc(ph.resumen)}">${esc(F.resumen)}</textarea>${micBtn('fResumen', 32)}</div>
+      <div class="campo con-mic"><label for="fFunciono">✨ Qué funcionó bien (opcional)</label><input type="text" id="fFunciono" value="${esc(F.funciono)}" placeholder="Ej.: El juego de las tarjetas los enganchó">${micBtn('fFunciono', 32)}</div>`;
     // Deber anterior por revisar
     for(const par of F.pars){
       const dp = deberPendiente(par, F.id);
@@ -918,8 +1041,10 @@ function pintarForm(){
     }
     h += `<div class="campo con-mic"><label for="fDeber">Deber que envié (opcional)</label><input type="text" id="fDeber" value="${esc(F.deber)}" placeholder="${esc(ph.deber)}">${micBtn('fDeber', 32)}</div>`;
   }
-  h += `<div class="campo con-mic"><label for="fProximo">Para la próxima clase (opcional)</label><input type="text" id="fProximo" value="${esc(F.proximo)}" placeholder="Ej.: Terminar la actividad y revisar el deber">${micBtn('fProximo', 32)}</div>
-    <div class="campo"><span class="lbl">Fotos del pizarrón o del trabajo (opcional)</span><div class="fotos">` +
+  h += `<div class="campo con-mic"><label for="fProximo">Para la próxima clase (opcional)</label><input type="text" id="fProximo" value="${esc(F.proximo)}" placeholder="Ej.: Terminar la actividad y revisar el deber">${micBtn('fProximo', 32)}</div>`;
+  if(!editando && F.tipo === 'clase' && F.temaId)
+    h += `<label class="check"><input type="checkbox" id="fPedir" ${F.pedir ? 'checked' : ''}><span><b>💡 Pedirle material a Jarvis</b> para seguir con este tema<br><span class="muted peq">Se crea una idea «Por enviar» con lo que anotaste. Se la mandas con el próximo envío.</span></span></label>`;
+  h += `<div class="campo"><span class="lbl">Fotos del pizarrón o del trabajo (opcional)</span><div class="fotos">` +
     F.fotos.map(id => `<span class="foto"><img data-foto="${id}" alt="Foto" data-act="verFoto" data-id="${id}"><button class="x" data-act="fQuitarFoto" data-id="${id}" aria-label="Quitar foto">✕</button></span>`).join('') +
     `<button class="foto-add" data-act="fFoto" data-src="camara"><span>📷</span>Tomar foto</button><button class="foto-add" data-act="fFoto" data-src="galeria"><span>🖼️</span>De la galería</button></div>
     <span class="ayuda">Las fotos se quedan solo en este celular.</span></div>`;
@@ -944,7 +1069,7 @@ async function guardarClase(){
   const t = ahora();
   const base = {fecha:F.fecha, tipo:F.tipo, motivo:F.tipo === 'sin' ? F.motivo : '',
     temaId:F.tipo === 'clase' ? F.temaId : '', hicimos:F.tipo === 'clase' ? F.hicimos.slice() : [], como:F.tipo === 'clase' ? F.como : '',
-    resumen:F.resumen.trim(), deber:F.tipo === 'clase' ? F.deber.trim() : '', proximo:F.proximo.trim(), fotos:F.fotos.slice(), mod:t};
+    resumen:F.resumen.trim(), funciono:F.tipo === 'clase' ? F.funciono.trim() : '', deber:F.tipo === 'clase' ? F.deber.trim() : '', proximo:F.proximo.trim(), fotos:F.fotos.slice(), mod:t};
   if(F.id){
     const c = E.clases.find(x => x.id === F.id);
     if(c.deber !== base.deber) c.deberRev = false;
@@ -964,13 +1089,22 @@ async function guardarClase(){
   }
   for(const k of Object.keys(F.cerrar)) if(F.cerrar[k]){ const [par, tid] = k.split('|'); E.est[par] = E.est[par] || {}; E.est[par][tid] = 'listo'; }
   for(const id of Object.keys(F.revisar)) if(F.revisar[id]){ const c = E.clases.find(x => x.id === id); if(c) c.deberRev = true; }
+  // «Pedirle material a Jarvis»: queda una idea por enviar con lo que se anotó en la clase
+  let conIdea = false;
+  if(!F.id && F.pedir && F.tipo === 'clase' && F.temaId){
+    const p0 = parPorId(F.pars[0]), co = comoDe(F.como);
+    const que = [`Desde la clase del ${fCorta(F.fecha)} en ${F.pars.map(nombrePar).join(' y ')}.`,
+      co ? `Les fue: ${co[2].toLowerCase()}.` : '', F.resumen.trim() ? `Resumen: ${F.resumen.trim().replace(/[.\s]+$/, '')}.` : '',
+      F.proximo.trim() ? `Para la próxima: ${F.proximo.trim().replace(/[.\s]+$/, '')}.` : ''].filter(Boolean).join(' ');
+    if(p0){ E.ideas.push({id:'i' + uid(), prog:p0.prog, temaId:F.temaId, titulo:'', que, material:[], para:proximaClaseDe(p0.prog), estado:'nueva', docs:[], creado:t, mod:t, enviadaEn:0}); conIdea = true; }
+  }
   if(!guardar()) return;
   F.guardado = true;
   const quitadas = F.quitadas.slice(), nombres = F.pars.map(nombreLargo).join(' y '), editado = !!F.id;
   cerrarCapa();
   if(quitadas.length) limpiarFotos(quitadas);
   refrescarCapas();
-  toast(editado ? 'Cambios guardados' : 'Clase guardada en ' + nombres);
+  toast(editado ? 'Cambios guardados' : 'Clase guardada en ' + nombres + (conIdea ? ' · idea para Jarvis creada' : ''));
 }
 function refrescarCapas(){
   render();
@@ -978,6 +1112,7 @@ function refrescarCapas(){
   if(h && h.dataset.tema) pintarTema(h);
   if(h && h.dataset.ajustes) pintarAjustes(h);
   if(h && h.dataset.horario) pintarHorario(h);
+  if(h && h.dataset.ideas) pintarListaIdeas(h);
 }
 
 // ---------- Dictado ----------
@@ -1003,6 +1138,415 @@ function dictar(btn){
   };
   r.onend = () => { btn.classList.remove('on'); REC = null; };
   try{ r.start(); }catch(e){ btn.classList.remove('on'); REC = null; }
+}
+
+// ---------- Diálogos de apoyo ----------
+// Diálogo con varias opciones en botones. opciones: [[valor, texto, clase]]. Devuelve el valor o null.
+// cancelar: texto del botón de salida (null = sin ese botón, para avisos de un solo botón).
+function elegir(titulo, texto, opciones, cancelar = 'Cancelar'){
+  const tt = $('#toast'); if(tt) tt.hidden = true;
+  return new Promise(res => {
+    let r = null;
+    const d = abrirCapa(`<div class="dlg" role="dialog" aria-modal="true"><h3>${esc(titulo)}</h3>${texto ? `<p>${texto}</p>` : ''}
+      <div class="opciones">${opciones.map(([v, n, cls]) => `<button class="btn ${cls || 'soft'} full" data-r="${esc(v)}">${esc(n)}</button>`).join('')}</div>
+      ${cancelar ? `<div class="fila"><button class="btn ghost" data-r="·">${esc(cancelar)}</button></div>` : ''}</div>`, {cls:'dlg-fondo', alCerrar:() => res(r)});
+    d.addEventListener('click', e => {
+      const b = e.target.closest('[data-r]');
+      if(b){ r = b.dataset.r === '·' ? null : b.dataset.r; cerrarCapa(); }
+      else if(e.target === d) cerrarCapa();
+    });
+  });
+}
+// Espera a que termine el «Atrás» de un diálogo recién cerrado antes de abrir otra hoja
+function tras(){
+  return new Promise(r => {
+    let listo = false;
+    const fin = () => { if(!listo){ listo = true; window.removeEventListener('popstate', fin); r(); } };
+    window.addEventListener('popstate', fin); setTimeout(fin, 500);
+  });
+}
+function descargarBlob(blob, nombre){
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = nombre; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+// ---------- Ideas para adelantar (pantallas) ----------
+function abrirListaIdeas(){ const d = abrirCapa(''); d.dataset.ideas = '1'; pintarListaIdeas(d); }
+function pintarListaIdeas(d = hojaCon('ideas')){
+  if(!d) return;
+  const cu = $('.hoja-cuerpo', d), scroll = cu ? cu.scrollTop : 0;
+  const act = ideasActivas(), arch = ordenIdeas(E.ideas.filter(i => i.estado === 'archivada'));
+  let h = cabecera('💡 Ideas para adelantar') + `<div class="hoja-cuerpo"><div class="hoja-in">
+    <button class="btn soft full" data-act="nuevaIdea">＋ Nueva idea</button>`;
+  for(const m of E.materias){
+    const l = act.filter(i => matDeIdea(i).id === m.id);
+    if(l.length) h += `<div class="mes-tit">${esc(m.icono)} ${esc(m.nombre)}</div>` + l.map(ideaHTML).join('');
+  }
+  const sueltas = act.filter(i => !matDeIdea(i).id);
+  if(sueltas.length) h += `<div class="mes-tit">Sin asignatura</div>` + sueltas.map(ideaHTML).join('');
+  if(!act.length) h += '<div class="vacio">No hay ideas pendientes.</div>';
+  if(arch.length) h += `<details class="plega"><summary>📦 Archivadas (${arch.length})</summary><div class="dentro lista-ideas">${arch.map(ideaHTML).join('')}</div></details>`;
+  d.innerHTML = h + `</div></div>`;
+  const cuN = $('.hoja-cuerpo', d); if(cuN) cuN.scrollTop = scroll;
+}
+
+let I = null;
+// pre: {m: asignatura, prog, temaId, titulo, que, docs: documentos ya guardados (por ejemplo, recibidos de otra app)}
+function abrirIdea(id, pre = {}){
+  const i = id ? ideaPorId(id) : null;
+  if(id && !i) return;
+  const docsPre = pre.docs || [];
+  if(i){
+    I = {id:i.id, prog:i.prog, temaId:i.temaId || '', titulo:i.titulo || '', que:i.que || '', material:(i.material || []).slice(), para:i.para || '',
+      estado:i.estado || 'nueva', docs:(i.docs || []).map(x => ({...x})).concat(docsPre), nuevos:docsPre.map(x => x.id), quitados:[]};
+  } else {
+    let prog = pre.prog || '';
+    const mid = pre.m || (U.tab !== 'hoy' ? U.tab : '');
+    if(!prog && mid){ const ps = programasDe(mid); if(ps.length === 1) prog = ps[0].id; }
+    I = {id:null, prog, temaId:pre.temaId || '', titulo:pre.titulo || '', que:pre.que || '', material:[], para:'', estado:'nueva',
+      docs:docsPre.slice(), nuevos:docsPre.map(x => x.id), quitados:[], mid};
+  }
+  const d = abrirCapa('', {alCerrar:() => {
+    if(I && !I.guardado && I.nuevos.length) borrarDocs(I.nuevos);
+    if(REC) try{ REC.stop(); }catch(e){}
+    I = null;
+  }});
+  d.dataset.idea = '1';
+  d.innerHTML = cabecera(i ? '💡 Idea' : '💡 Nueva idea') + `<div class="hoja-cuerpo"><div class="hoja-in" id="iCuerpo"></div></div>
+    <footer class="hoja-pie"><div class="in"><button class="btn ghost" data-act="cerrar">Cancelar</button><button class="btn" data-act="guardarIdea">Guardar</button></div></footer>`;
+  pintarIdea();
+}
+function leerIdea(){
+  if(!I) return;
+  const v = s => { const e = document.getElementById(s); return e ? e.value : null; };
+  const t = v('iTitulo'); if(t !== null) I.titulo = t;
+  const q = v('iQue'); if(q !== null) I.que = q;
+  const p = v('iPara'); if(p !== null) I.para = p;
+  const tm = v('iTema'); if(tm !== null) I.temaId = tm;
+}
+function pintarIdea(){
+  const cu = $('#iCuerpo'); if(!cu || !I) return;
+  const scroll = cu.parentElement.scrollTop;
+  // Grados con cursos (Matemática 10.º, ECA 9.º…). Si la idea venía de una asignatura, esa va primero.
+  const progs = E.programas.filter(p => E.paralelos.some(c => c.prog === p.id) || p.id === I.prog);
+  let h = `<div class="campo"><span class="lbl">Asignatura y grado</span><div class="chips">` +
+    progs.map(p => `<button class="chip par-chip ${I.prog === p.id ? 'on' : ''}" data-act="iProg" data-v="${esc(p.id)}"><span class="pt" style="background:${progColor(p.id)}"></span>${esc(progNombre(p.id))}</button>`).join('') + `</div></div>`;
+  if(I.prog){
+    const par0 = (cursosProg(I.prog)[0] || {}).id;
+    h += `<div class="campo"><label for="iTema">Tema de tu lista (opcional)</label><select id="iTema"><option value="">— Otro tema: escríbelo abajo —</option>${opcionesTemas(I.prog, I.temaId, par0)}</select></div>`;
+  }
+  const pc = I.prog ? proximaClaseDe(I.prog) : '';
+  h += `<div class="campo con-mic"><label for="iTitulo">${I.temaId ? 'Título (opcional)' : 'Tema o idea'}</label><input type="text" id="iTitulo" value="${esc(I.titulo)}" placeholder="${I.temaId ? 'Vacío = nombre del tema' : 'Ej.: Juego de signos con tarjetas'}">${micBtn('iTitulo', 32)}</div>
+    <div class="campo"><span class="lbl">¿Qué quieres que te prepare?</span><div class="chips">${MATERIALES.concat(I.material.filter(x => !MATERIALES.includes(x))).map(x => `<button class="chip ${I.material.includes(x) ? 'on' : ''}" data-act="iMat" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div></div>
+    <div class="campo con-mic"><label for="iQue">Detalles para Jarvis</label><textarea id="iQue" placeholder="Ej.: Ficha de media hoja de refuerzo con los ejercicios de la página 40. Les cuesta la regla de los signos.">${esc(I.que)}</textarea>${micBtn('iQue', 32)}</div>
+    <div class="campo"><label for="iPara">¿Para cuándo? (opcional)</label><input type="date" id="iPara" value="${esc(I.para)}"><span class="fecha-dia" id="iDia">${I.para ? esc(fLarga(I.para)) : ''}</span>
+      ${pc ? `<div class="chips"><button class="chip ${I.para === pc ? 'on' : ''}" data-act="iParaProx" data-v="${pc}">Próxima clase: ${esc(fCorta(pc))}</button></div>` : ''}</div>
+    <div class="campo"><span class="lbl">Documentos (opcional)</span>
+      ${I.docs.length ? `<div class="docs">${I.docs.map(docFilaHTML).join('')}</div>` : ''}
+      <div class="fotos"><button class="foto-add" data-act="iDoc" data-src="archivo"><span>📎</span>Archivo</button><button class="foto-add" data-act="iDoc" data-src="camara"><span>📷</span>Foto de página</button><button class="foto-add" data-act="iDoc" data-src="galeria"><span>🖼️</span>De la galería</button></div>
+      <span class="ayuda">PDF, fotos o Word. Desde WhatsApp o Archivos también puedes tocar Compartir y elegir «Diario». Jarvis no recibe archivos de más de 20 MB.</span></div>`;
+  if(I.id) h += `<div class="campo"><span class="lbl">Estado</span><div class="chips">${Object.entries(ESTADOS_IDEA).map(([k, [n]]) => `<button class="chip ${I.estado === k ? 'on' : ''}" data-act="iEstado" data-v="${k}">${esc(n)}</button>`).join('')}</div></div>`;
+  h += `<button class="btn soft full" data-act="guardarEnviarIdea">📨 Guardar y enviar esta idea a Jarvis</button>`;
+  if(!I.id) h += `<div class="peq muted">Si solo tocas Guardar, queda «Por enviar» y se va con el próximo envío del diario a Jarvis.</div>`;
+  else h += `<button class="btn danger full" data-act="borrarIdea">Eliminar idea</button>`;
+  cu.innerHTML = h;
+  cu.parentElement.scrollTop = scroll;
+  const it = $('#iTema');
+  if(it) it.addEventListener('change', () => { leerIdea(); pintarIdea(); });
+  const ip = $('#iPara');
+  ip.addEventListener('change', () => { I.para = ip.value; $('#iDia').textContent = ip.value ? fLarga(ip.value) : ''; });
+}
+function docFilaHTML(x){
+  const notas = [tamTxt(x.tam), x.enviado ? 'enviado a Jarvis' : '', x.tam > LIMITE_TG ? 'muy grande para Telegram' : !compartible(x.tipo, x.nombre) ? 'a Jarvis se manda a mano' : ''].filter(Boolean).join(' · ');
+  return `<div class="doc-fila ${x.tam > LIMITE_TG ? 'grande' : ''}"><span class="doc-ico">${icoDoc(x.tipo, x.nombre)}</span>
+    <button class="doc-tx" data-act="abrirDoc" data-id="${esc(x.id)}"><b>${esc(x.nombre)}</b><span>${esc(notas)}</span></button>
+    <button class="x-doc" data-act="iQuitarDoc" data-id="${esc(x.id)}" aria-label="Quitar ${esc(x.nombre)}">✕</button></div>`;
+}
+async function recibirDocs(files){
+  if(!I || !files || !files.length) return;
+  leerIdea();
+  toast(files.length > 1 ? 'Guardando ' + files.length + ' archivos…' : 'Guardando archivo…');
+  const grandes = [];
+  for(const f of files){
+    try{
+      const x = await guardarDoc(f);
+      if(!I){ await DDB.del(x.id).catch(() => {}); return; }
+      I.docs.push(x); I.nuevos.push(x.id);
+      if(x.tam > LIMITE_TG) grandes.push(x);
+    }catch(e){ toast('No se pudo guardar el archivo'); }
+  }
+  pintarIdea();
+  if(grandes.length) toast(`«${grandes[0].nombre}» pesa ${tamTxt(grandes[0].tam)}: Jarvis no lo puede recibir por Telegram. Mejor una foto de las páginas que necesitas.`);
+}
+// Abre un documento: las fotos se ven en pantalla; lo demás se comparte o se descarga para abrirlo con otra app
+async function abrirDoc(id){
+  const x = (I && I.docs.find(d => d.id === id)) || E.ideas.flatMap(i => i.docs || []).find(d => d.id === id);
+  const b = await DDB.get(id).catch(() => null);
+  if(!x || !b){ toast('No se encontró el documento'); return; }
+  if(/^image\//.test(b.type || x.tipo)){
+    const url = URL.createObjectURL(b);
+    abrirCapa(`<img src="${url}" alt="${esc(x.nombre)}">
+      <div class="bar"><button class="btn ghost" data-act="cerrar">Cerrar</button><button class="btn" data-act="bajarDoc" data-id="${esc(id)}">Guardar en el celular</button></div>`, {cls:'visor', alCerrar:() => URL.revokeObjectURL(url)});
+    return;
+  }
+  await bajarDoc(id);
+}
+async function bajarDoc(id){
+  const x = (I && I.docs.find(d => d.id === id)) || E.ideas.flatMap(i => i.docs || []).find(d => d.id === id);
+  const b = await DDB.get(id).catch(() => null);
+  if(!x || !b){ toast('No se encontró el documento'); return; }
+  const f = new File([b], x.nombre, {type:b.type || x.tipo || 'application/octet-stream'});
+  try{ if(navigator.canShare && navigator.canShare({files:[f]})){ await navigator.share({files:[f], title:x.nombre}); return; } }catch(e){ if(e && e.name === 'AbortError') return; }
+  descargarBlob(f, x.nombre);
+  toast('Guardado en Descargas: ' + x.nombre);
+}
+async function guardarIdea(enviar){
+  leerIdea();
+  if(!I) return;
+  if(!I.prog){ toast('Elige la asignatura y el grado'); return; }
+  if(!I.titulo.trim() && !I.temaId){ toast('Escribe el tema o la idea'); return; }
+  const t = ahora();
+  const datos = {prog:I.prog, temaId:I.temaId, titulo:I.titulo.trim(), que:I.que.trim(), material:I.material.slice(), para:I.para, estado:I.estado, docs:I.docs.map(x => ({...x})), mod:t};
+  let idea;
+  if(I.id){ idea = ideaPorId(I.id); if(!idea) return; Object.assign(idea, datos); }
+  else { idea = Object.assign({id:'i' + uid(), creado:t, enviadaEn:0}, datos); E.ideas.push(idea); }
+  if(!guardar()) return;
+  I.guardado = true;
+  const quitados = I.quitados.slice(), nueva = !I.id;
+  cerrarCapa();
+  if(quitados.length) borrarDocs(quitados);
+  refrescarCapas();
+  if(enviar) await enviarIdea(idea);
+  else toast(nueva ? 'Idea guardada: queda por enviar a Jarvis' : 'Cambios guardados');
+}
+
+// ---------- Envío a Jarvis ----------
+// Todo sale por el menú Compartir del celular: se elige Telegram y el chat de Jarvis.
+// Va un archivo de texto (resumen arriba + bloque DATOS en JSON) y, si hay, fotos y documentos.
+async function compartirVarios(files, titulo){
+  try{
+    if(navigator.canShare && navigator.canShare({files})){ await navigator.share({files, title:titulo}); return 'compartido'; }
+  }catch(e){ return e && e.name === 'AbortError' ? 'cancelado' : 'error'; }
+  return 'no';
+}
+// Si el celular no abrió el menú (pasó mucho tiempo desde el toque), se pide un toque nuevo
+function ofrecerCompartir(files, titulo){
+  return new Promise(res => {
+    let r = 'cancelado';
+    const d = abrirCapa(`<div class="dlg" role="dialog" aria-modal="true"><h3>Listo para enviar</h3><p>Toca <b>Compartir</b> y elige Telegram → el chat de Jarvis.</p>
+      <div class="fila"><button class="btn ghost" data-r="0">Cancelar</button><button class="btn" data-r="1">Compartir</button></div></div>`, {cls:'dlg-fondo', alCerrar:() => res(r)});
+    d.addEventListener('click', async e => {
+      const b = e.target.closest('[data-r]');
+      if(!b){ if(e.target === d) cerrarCapa(); return; }
+      if(b.dataset.r === '1'){ try{ await navigator.share({files, title:titulo}); r = 'compartido'; }catch(err){ r = err && err.name === 'AbortError' ? 'cancelado' : 'error'; } }
+      cerrarCapa();
+    });
+  });
+}
+async function compartirConRespaldo(files, titulo){
+  let r = await compartirVarios(files, titulo);
+  if(r === 'error') r = await ofrecerCompartir(files, titulo);
+  if(r === 'no' || r === 'error'){
+    for(const f of files) descargarBlob(f, f.name);
+    return 'descargado';
+  }
+  return r;
+}
+// Documentos de las ideas que se pueden mandar por el menú Compartir (y los que no)
+async function docsParaEnviar(ideas, soloNuevos){
+  const files = [], enviados = [], aMano = [], grandes = [];
+  for(const i of ideas) for(const x of (i.docs || [])){
+    if(soloNuevos && x.enviado) continue;
+    if(x.tam > LIMITE_TG){ grandes.push(x); continue; }
+    if(!compartible(x.tipo, x.nombre)){ aMano.push(x); continue; }
+    const b = await DDB.get(x.id).catch(() => null);
+    if(b){ files.push(new File([b], x.nombre, {type:b.type || x.tipo})); enviados.push(x); }
+  }
+  return {files, enviados, aMano, grandes};
+}
+function avisoNoEnviados(aMano, grandes){
+  const partes = [];
+  if(aMano.length) partes.push(`${aMano.map(x => x.nombre).join(', ')}: el celular no deja compartirlo desde aquí. En la idea, toca su nombre para guardarlo en Descargas y mándalo a Jarvis desde Archivos.`);
+  if(grandes.length) partes.push(`${grandes.map(x => x.nombre).join(', ')}: pesa más de 20 MB y Jarvis no lo puede recibir.`);
+  return partes.join(' ');
+}
+const nombreArchivo = s => norm(s).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'idea';
+function lineaIdea(i, docsAqui, docsAMano){
+  const tm = i.temaId ? temaPorId(i.temaId) : null;
+  const est = (ESTADOS_IDEA[i.estado] || ESTADOS_IDEA.nueva)[0];
+  let t = `- [${est}] ${progNombre(i.prog)} · ${tituloIdea(i)}${tm ? ' (tema de la lista)' : ''}`;
+  if(i.material && i.material.length) t += ` · Quiere: ${i.material.join(', ')}`;
+  if(i.para) t += ` · Para: ${fCorta(i.para)}`;
+  if(i.que) t += `\n  Detalles: ${i.que.replace(/\s+/g, ' ')}`;
+  if((i.docs || []).length) t += `\n  Documentos: ${i.docs.map(x => x.nombre + (docsAqui.includes(x.id) ? ' (va con este envío)' : docsAMano.includes(x.id) ? ' (te lo manda a mano)' : x.enviado ? ' (ya enviado antes)' : '')).join(', ')}`;
+  return t + '\n';
+}
+function datosIdea(i){
+  return {id:i.id, programa:i.prog, asignatura:progNombre(i.prog), tema:i.temaId || null, titulo:tituloIdea(i), material:i.material, detalles:i.que,
+    para:i.para || null, estado:i.estado, creada:i.creado ? new Date(i.creado).toISOString() : null,
+    documentos:(i.docs || []).map(x => ({nombre:x.nombre, tipo:x.tipo, tam:x.tam, enviado:!!x.enviado}))};
+}
+function proximaClaseCurso(par){
+  const p = parPorId(par); if(!p || !p.horario.length) return '';
+  const d = new Date();
+  for(let k = 1; k <= 7; k++){
+    const x = new Date(d.getFullYear(), d.getMonth(), d.getDate() + k);
+    const b = bloquesDelDia(x.getDay()).find(z => z.par === par);
+    if(b) return `${fCorta(iso(x))} ${b.hora}${b.horas.length > 1 ? ' (' + b.horas.length + ' períodos)' : ''}`;
+  }
+  return '';
+}
+function avanceCursoTxt(p){
+  const temas = temasProg(p.prog);
+  const term = temas.filter(x => estDe(p.id, x.id) === 'listo'), curso = temas.filter(x => estDe(p.id, x.id) === 'curso');
+  const faltan = temas.filter(x => !estDe(p.id, x.id));
+  const rep = paraRepasar(p.id), dp = deberPendiente(p.id), np = notaProxima(p.id), pc = proximaClaseCurso(p.id);
+  const hace28 = iso(new Date(Date.now() - 28 * 86400000));
+  const nRec = E.clases.filter(c => c.par === p.id && c.tipo === 'clase' && c.fecha >= hace28).length;
+  let t = `\n${nombreLargo(p.id)}\n`;
+  t += `- Terminados: ${term.length} de ${temas.length}${term.length ? ' (el último de la lista: ' + term[term.length - 1].es + ')' : ''}\n`;
+  if(curso.length) t += `- En curso: ${curso.map(x => x.es).join(', ')}\n`;
+  if(faltan.length) t += `- Siguen en la lista: ${faltan.slice(0, 5).map(x => x.es).join(' · ')}${faltan.length > 5 ? ' (y ' + (faltan.length - 5) + ' más)' : ''}\n`;
+  if(rep.length) t += `- Para repasar: ${rep.map(x => x.es).join(', ')}\n`;
+  if(dp) t += `- Deber sin revisar: «${dp.deber}» (del ${fCorta(dp.fecha)})\n`;
+  if(np) t += `- Para la próxima clase: ${np}\n`;
+  if(pc) t += `- Próxima clase en el horario: ${pc}\n`;
+  t += `- Clases anotadas en las últimas 4 semanas: ${nRec}\n`;
+  return t;
+}
+function lineaClase(c, desde){
+  const tm = c.temaId ? temaPorId(c.temaId) : null, co = comoDe(c.como);
+  let t = `- ${(c.mod || c.creado || 0) > desde ? '[NUEVA] ' : ''}${fCorta(c.fecha)}${c.hora ? ' ' + c.hora : ''} · ${nombreLargo(c.par)} · `;
+  if(c.tipo === 'sin') return t + `No hubo clase${c.motivo ? ' (' + c.motivo + ')' : ''}${c.resumen ? ' · ' + c.resumen.replace(/\s+/g, ' ') : ''}\n`;
+  t += tm ? `${tm.es} (${textoEst(estDe(c.par, tm.id))})` : 'sin tema';
+  if((c.hicimos || []).length) t += ` · Hicimos: ${c.hicimos.join(', ')}`;
+  if(co) t += ` · Les fue: ${co[2].toLowerCase()}`;
+  if(c.resumen) t += `\n  Resumen: ${c.resumen.replace(/\s+/g, ' ')}`;
+  if(c.funciono) t += `\n  Funcionó: ${c.funciono.replace(/\s+/g, ' ')}`;
+  if(c.deber) t += `\n  Deber: ${c.deber}${c.deberRev ? ' (revisado)' : ''}`;
+  if(c.proximo) t += `\n  Para la próxima: ${c.proximo}`;
+  if((c.fotos || []).length) t += `\n  Fotos: ${c.fotos.length}`;
+  return t + '\n';
+}
+function datosJarvis(desde){
+  const hace60 = iso(new Date(Date.now() - 60 * 86400000));
+  return {
+    formato:'diario-para-jarvis', version:1, generado:new Date().toISOString(),
+    envioAnterior:desde ? new Date(desde).toISOString() : null,
+    trimestres:E.trimestres, periodos:E.periodos,
+    materias:E.materias.map(m => ({id:m.id, nombre:m.nombre})),
+    programas:E.programas.map(p => ({id:p.id, materia:p.materia, grado:p.nombre, nombre:progNombre(p.id)})),
+    cursos:E.paralelos.map(p => ({id:p.id, programa:p.prog, nombre:nombreLargo(p.id), horario:p.horario})),
+    temas:E.temas.slice().sort((a, b) => a.prog.localeCompare(b.prog) || a.orden - b.orden).map(t => ({id:t.id, programa:t.prog, unidad:t.unidad || '', nombre:t.es, detalle:t.en || '',
+      estado:Object.fromEntries(cursosProg(t.prog).map(p => [p.id, textoEst(estDe(p.id, t.id))])), notas:t.notas || ''})),
+    clases:E.clases.filter(c => c.fecha >= hace60).sort(ordenClase).map(c => ({id:c.id, fecha:c.fecha, hora:c.hora || '', curso:c.par, tipo:c.tipo,
+      motivo:c.motivo || '', tema:c.temaId || null, hicimos:c.hicimos || [], como:c.como || '', resumen:c.resumen || '', funciono:c.funciono || '',
+      deber:c.deber || '', deberRevisado:!!c.deberRev, proximo:c.proximo || '', fotos:(c.fotos || []).length, nueva:(c.mod || c.creado || 0) > desde})),
+    ideas:ordenIdeas(E.ideas).map(datosIdea),
+  };
+}
+function paqueteJarvis(desde, docsAqui, docsAMano, nFotos){
+  const ahoraD = new Date();
+  const hace14 = iso(new Date(Date.now() - 14 * 86400000));
+  let t = `DIARIO DE CLASES → JARVIS\n`;
+  t += `Generado: ${fLarga(hoyISO())} de ${ahoraD.getFullYear()}, ${hhmm(ahoraD)}\n`;
+  t += `Formato: diario-para-jarvis v1. Arriba va un resumen para leer rápido; el bloque DATOS (JSON) del final tiene todo y es la fuente.\n`;
+  if(desde) t += `Envío anterior: ${fCorta(iso(new Date(desde)))} ${hhmm(new Date(desde))}. Lo marcado [NUEVA] llegó después.\n`;
+  const tri = lineaTrimestre(); if(tri) t += `Trimestre: ${tri}\n`;
+  if(nFotos) t += `Con este archivo ${nFotos === 1 ? 'va 1 foto' : 'van ' + nFotos + ' fotos'} del pizarrón.\n`;
+  t += `\n== AVANCE POR CURSO ==`;
+  for(const m of materiasActivas()) for(const p of cursosDe(m.id)) t += avanceCursoTxt(p);
+  const cl = E.clases.filter(c => c.fecha >= hace14).sort(ordenClase);
+  t += `\n== CLASES ANOTADAS (últimos 14 días) ==\n` + (cl.length ? cl.map(c => lineaClase(c, desde)).join('') : '- Ninguna\n');
+  const act = ideasActivas();
+  t += `\n== IDEAS PARA ADELANTAR ==\n` + (act.length ? act.map(i => lineaIdea(i, docsAqui, docsAMano)).join('') : '- Ninguna\n');
+  t += `\n== DATOS (JSON) ==\n` + JSON.stringify(datosJarvis(desde), null, 1) + '\n';
+  return t;
+}
+// Envío del día: el diario completo, las ideas nuevas con sus documentos y, si quiere, las fotos nuevas
+async function enviarJarvis(){
+  const desde = E.ultJarvis || 0;
+  const fotoIds = [...new Set(E.clases.filter(c => (c.mod || c.creado || 0) > desde).flatMap(c => c.fotos || []))];
+  let conFotos = false;
+  if(fotoIds.length){
+    const r = await elegir('📨 Enviar a Jarvis', `Desde el último envío anotaste ${plural(fotoIds.length, 'foto', 'fotos')} del pizarrón. ¿Las mandas también?`,
+      [['1', `Enviar con ${plural(fotoIds.length, 'foto', 'fotos')}`, ''], ['0', 'Enviar sin fotos', 'soft']]);
+    if(r === null) return;
+    conFotos = r === '1';
+  }
+  toast('Preparando el envío…');
+  const nuevas = E.ideas.filter(i => i.estado === 'nueva');
+  const {files:docs, enviados, aMano, grandes} = await docsParaEnviar(nuevas, true);
+  const fotos = [];
+  if(conFotos) for(const id of fotoIds){ const b = await FDB.get(id).catch(() => null); if(b) fotos.push(new File([b], 'pizarra-' + id + '.jpg', {type:'image/jpeg'})); }
+  const texto = paqueteJarvis(desde, enviados.map(x => x.id), aMano.map(x => x.id), fotos.length);
+  const archivo = new File([texto], 'diario-para-jarvis-' + hoyISO() + '.txt', {type:'text/plain'});
+  const r = await compartirConRespaldo([archivo, ...fotos, ...docs], 'Diario de Clases para Jarvis');
+  if(r === 'cancelado'){ toast('Envío cancelado'); return; }
+  const t = ahora();
+  E.ultJarvis = t;
+  for(const i of nuevas){ i.estado = 'enviada'; i.enviadaEn = t; }
+  const ids = new Set(enviados.map(x => x.id));
+  for(const i of nuevas) for(const x of i.docs) if(ids.has(x.id)) x.enviado = true;
+  guardar();
+  refrescarCapas();
+  const aviso = avisoNoEnviados(aMano, grandes);
+  if(aviso) await elegir('Casi todo enviado', esc(aviso), [['ok', 'Entendido', '']], null);
+  else toast(r === 'descargado' ? 'Se guardó en Descargas: mándalo a Jarvis desde Archivos' : 'Listo: Jarvis tiene tu diario');
+}
+// Envío de una sola idea con todos sus documentos
+async function enviarIdea(idea){
+  toast('Preparando la idea…');
+  const {files:docs, enviados, aMano, grandes} = await docsParaEnviar([idea], false);
+  let t = `IDEA PARA ADELANTAR → JARVIS\nGenerado: ${fLarga(hoyISO())} de ${new Date().getFullYear()}, ${hhmm(new Date())}\n`;
+  t += `Formato: idea-para-jarvis v1. El bloque DATOS (JSON) del final es la fuente.\n\n`;
+  t += lineaIdea(idea, enviados.map(x => x.id), aMano.map(x => x.id));
+  const cs = cursosProg(idea.prog);
+  if(cs.length){ t += `\nAvance de los cursos de este grado:`; for(const p of cs) t += avanceCursoTxt(p); }
+  t += `\n== DATOS (JSON) ==\n` + JSON.stringify({formato:'idea-para-jarvis', version:1, generado:new Date().toISOString(), idea:datosIdea(idea)}, null, 1) + '\n';
+  const archivo = new File([t], 'idea-para-jarvis-' + nombreArchivo(tituloIdea(idea)) + '.txt', {type:'text/plain'});
+  const r = await compartirConRespaldo([archivo, ...docs], 'Idea para Jarvis');
+  if(r === 'cancelado'){ toast('Envío cancelado'); return; }
+  const i = ideaPorId(idea.id); if(!i) return;
+  if(i.estado === 'nueva') i.estado = 'enviada';
+  i.enviadaEn = ahora();
+  const ids = new Set(enviados.map(x => x.id));
+  for(const x of i.docs) if(ids.has(x.id)) x.enviado = true;
+  guardar();
+  refrescarCapas();
+  const aviso = avisoNoEnviados(aMano, grandes);
+  if(aviso) await elegir('Casi todo enviado', esc(aviso), [['ok', 'Entendido', '']], null);
+  else toast(r === 'descargado' ? 'Se guardó en Descargas: mándalo a Jarvis desde Archivos' : 'Idea enviada a Jarvis');
+}
+
+// ---------- Archivos que llegan desde otras apps (Compartir → Diario) ----------
+async function revisarEntrada(){
+  if(/[?&]recibido=1/.test(location.search)) try{ history.replaceState(history.state, '', location.pathname); }catch(e){}
+  let claves = [];
+  try{ claves = await EDB.claves(); }catch(e){ return; }
+  if(!claves.length) return;
+  const items = [];
+  for(const k of claves){ const v = await EDB.get(k).catch(() => null); if(v) items.push({k, v}); }
+  const archivos = items.filter(x => x.v.blob), textos = items.filter(x => !x.v.blob);
+  const texto = textos.map(x => [x.v.texto, x.v.url].filter(Boolean).join(' ')).join('\n').trim();
+  const titulo = (textos.map(x => x.v.titulo).find(Boolean) || '').trim();
+  if(!archivos.length && !texto && !titulo){ for(const x of items) await EDB.del(x.k).catch(() => {}); return; }
+  const act = ideasActivas().slice(0, 6);
+  const lista = archivos.length ? archivos.map(x => esc(x.v.nombre || 'archivo')).join('<br>') : esc((titulo + ' ' + texto).trim().slice(0, 160));
+  const r = await elegir(archivos.length ? `📥 Recibiste ${plural(archivos.length, 'archivo', 'archivos')}` : '📥 Recibiste un texto',
+    `${lista}<br><br>¿Dónde lo guardo?`,
+    [['nueva', '💡 Crear una idea nueva', '']].concat(act.map(i => ['i:' + i.id, 'Agregar a: ' + tituloIdea(i).slice(0, 34) + ' (' + progNombre(i.prog) + ')', 'soft']), [['borrar', 'Descartar', 'ghost']]), 'Ahora no');
+  if(r === null) return;   // se pregunta otra vez la próxima vez que abra la app
+  const docs = [];
+  if(r !== 'borrar') for(const x of archivos){ try{ docs.push(await guardarDoc(x.v.blob, x.v.nombre)); }catch(e){} }
+  for(const x of items) await EDB.del(x.k).catch(() => {});
+  if(r === 'borrar'){ toast('Descartado'); return; }
+  await tras();
+  if(r === 'nueva') abrirIdea(null, {titulo: titulo || (!archivos.length ? texto.split('\n')[0].slice(0, 80) : ''), que:texto, docs});
+  else abrirIdea(r.slice(2), {docs});
+  const g = docs.find(x => x.tam > LIMITE_TG);
+  if(g) toast(`«${g.nombre}» pesa ${tamTxt(g.tam)}: Jarvis no lo puede recibir por Telegram.`);
 }
 
 // ---------- Editar tema ----------
@@ -1199,6 +1743,7 @@ function pintarAjustes(d = hojaCon('ajustes')){
   const cu = $('.hoja-cuerpo', d), scroll = cu ? cu.scrollTop : 0, abierto = !!$('details.plega[open]', d);
   const dc = haceDias(E.ultCopia);
   const nFotos = new Set(E.clases.flatMap(c => c.fotos || [])).size;
+  const nDocs = E.ideas.reduce((s, i) => s + (i.docs || []).length, 0);
   const nSem = E.paralelos.reduce((s, p) => s + p.horario.length, 0);
   const cursos = E.materias.map(m => {
     const cs = cursosDe(m.id);
@@ -1223,11 +1768,16 @@ function pintarAjustes(d = hojaCon('ajustes')){
       <div class="campo"><span class="lbl">Velocidad</span><div class="seg">${[[0.9,'Normal'],[0.7,'Despacio'],[0.5,'Muy despacio']].map(([v, n]) => `<button class="${E.ajustes.vel===v?'on':''}" data-act="aVel" data-v="${v}">${n}</button>`).join('')}</div></div>
       <button class="btn sm soft" data-act="hablar" data-t="Good morning, class! How are you today?">▶ Probar voz</button></section>` : ''}
 
+    <section class="card"><h3>🤖 Jarvis</h3>
+      <div class="peq">${E.ultJarvis ? 'Último envío: ' + esc(cuandoTxt(E.ultJarvis)) + '.' : 'Todavía no le envías el diario.'} Al tocar el botón se abre el menú Compartir: elige Telegram y el chat de Jarvis. Va tu avance, las clases de las últimas dos semanas y las ideas nuevas con sus documentos.</div>
+      <button class="btn" data-act="enviarJarvis">📨 Enviar el diario a Jarvis</button>
+      <div class="peq muted">Para guardar un documento que te llegó por WhatsApp: toca Compartir y elige «Diario». Si no aparece, abre el Diario desde su ícono con internet: el celular actualiza la app solo en uno o dos días.</div></section>
+
     <section class="card"><h3>💾 Copia de seguridad</h3>
       <div class="peq">${dc === null ? 'Todavía no guardas ninguna copia.' : dc === 0 ? 'Última copia: hoy.' : 'Última copia: hace ' + plural(dc, 'día.', 'días.')} Todo vive solo en este celular: la copia te salva si se borran los datos del navegador o cambias de celular. Envíatela por WhatsApp o Telegram, o guárdala en Drive.</div>
       <div class="peq muted" id="aProt"></div>
-      <button class="btn" data-act="copia" data-fotos="1">Guardar copia completa${nFotos ? ' (con ' + plural(nFotos, 'foto)', 'fotos)') : ''}</button>
-      ${nFotos ? '<button class="btn soft" data-act="copia" data-fotos="0">Guardar copia sin fotos (más liviana)</button>' : ''}
+      <button class="btn" data-act="copia" data-fotos="1">Guardar copia completa${nFotos || nDocs ? ' (con ' + [nFotos ? plural(nFotos, 'foto', 'fotos') : '', nDocs ? plural(nDocs, 'documento', 'documentos') : ''].filter(Boolean).join(' y ') + ')' : ''}</button>
+      ${nFotos || nDocs ? '<button class="btn soft" data-act="copia" data-fotos="0">Guardar copia sin fotos ni documentos (más liviana)</button>' : ''}
       <button class="btn ghost" data-act="restaurar">Restaurar una copia</button></section>
 
     <section class="card"><h3>🎨 Apariencia</h3><div class="seg">${[['auto','Automático'],['light','Claro'],['dark','Oscuro']].map(([v, n]) => `<button class="${E.ajustes.tema===v?'on':''}" data-act="aTema" data-v="${v}">${n}</button>`).join('')}</div></section>
@@ -1237,7 +1787,7 @@ function pintarAjustes(d = hojaCon('ajustes')){
       <div class="peq muted">Úsalo si después de una mejora algo no responde. No borra tus datos.</div>
       ${antesV2 ? `<button class="btn ghost" data-act="bajarV1">Descargar los datos de la versión 1</button>
       <div class="peq muted">Es la copia intacta de lo que tenías antes de esta versión, por si algo hiciera falta.</div>` : ''}
-      <div class="campo" style="margin-top:8px"><label for="aBorrarTxt">Borrar clases, avance y fotos de todas las asignaturas (deja el horario y los temas). Escribe BORRAR para confirmar:</label>
+      <div class="campo" style="margin-top:8px"><label for="aBorrarTxt">Borrar clases, avance y fotos de todas las asignaturas (deja el horario, los temas y las ideas). Escribe BORRAR para confirmar:</label>
         <input type="text" id="aBorrarTxt" autocomplete="off" autocapitalize="characters"></div>
       <button class="btn danger" data-act="borrarTodo" id="aBorrar" disabled>Borrar clases y avance</button>
       <div class="peq muted" style="text-align:center">Diario de Clases · versión ${VERSION_APP}</div></div></details>
@@ -1333,11 +1883,15 @@ async function compartirArchivo(texto, nombre, titulo){
 }
 async function guardarCopia(conFotos){
   toast('Preparando la copia…');
-  const paquete = {app:'diario-ingles', v:2, generado:new Date().toISOString(), datos:E, fotos:{}};
+  const paquete = {app:'diario-ingles', v:2, generado:new Date().toISOString(), datos:E, fotos:{}, docs:{}};
   if(conFotos){
     for(const id of new Set(E.clases.flatMap(c => c.fotos || []))){
       const b = await FDB.get(id).catch(() => null);
       if(b) paquete.fotos[id] = await aDataURL(b);
+    }
+    for(const id of new Set(E.ideas.flatMap(i => (i.docs || []).map(x => x.id)))){
+      const b = await DDB.get(id).catch(() => null);
+      if(b) paquete.docs[id] = await aDataURL(b);
     }
   }
   const nombre = 'copia-diario-clases-' + hoyISO() + (conFotos ? '' : '-sin-fotos') + '.txt';
@@ -1361,16 +1915,20 @@ async function restaurarDesde(file){
   const fecha = p.generado ? fLarga(iso(new Date(p.generado))) : 'fecha desconocida';
   const nF = Object.keys(p.fotos || {}).length;
   const ok = await confirmar('¿Restaurar esta copia?',
-    `La copia es del <b>${esc(fecha)}</b> y tiene <b>${p.datos.clases.length}</b> clases${nF ? ' y ' + nF + ' fotos' : ''}. En este celular hay <b>${E.clases.length}</b> clases.<br><br>Lo de este celular se reemplaza por lo de la copia.${(!p.datos.v || p.datos.v < 2) ? '<br><br>Es una copia de la versión 1 (solo Inglés): se le agregan las otras asignaturas.' : ''}`, 'Restaurar', true);
+    `La copia es del <b>${esc(fecha)}</b> y tiene <b>${p.datos.clases.length}</b> clases${nF ? ', ' + nF + ' fotos' : ''}${(p.datos.ideas || []).length ? ' y ' + plural(p.datos.ideas.length, 'idea', 'ideas') : ''}. En este celular hay <b>${E.clases.length}</b> clases.<br><br>Lo de este celular se reemplaza por lo de la copia.${(!p.datos.v || p.datos.v < 2) ? '<br><br>Es una copia de la versión 1 (solo Inglés): se le agregan las otras asignaturas.' : ''}`, 'Restaurar', true);
   if(!ok) return;
   const nuevo = normalizar(p.datos);
   if(!nuevo){ toast('La copia está dañada: no se restauró nada'); return; }
   const viejas = new Set(E.clases.flatMap(c => c.fotos || []));
+  const viejosDocs = new Set(E.ideas.flatMap(i => (i.docs || []).map(x => x.id)));
   E = nuevo;
   for(const [id, u] of Object.entries(p.fotos || {})){ try{ await FDB.put(id, dataURLaBlob(u)); }catch(e){} }
+  for(const [id, u] of Object.entries(p.docs || {})){ try{ await DDB.put(id, dataURLaBlob(u)); }catch(e){} }
   // Las fotos que ya no se usan se borran; las que faltan en una copia sin fotos se conservan si estaban
   const usadas = new Set(E.clases.flatMap(c => c.fotos || []));
   for(const id of viejas) if(!usadas.has(id)) await FDB.del(id).catch(() => {});
+  const usadosDocs = new Set(E.ideas.flatMap(i => (i.docs || []).map(x => x.id)));
+  for(const id of viejosDocs) if(!usadosDocs.has(id)) await DDB.del(id).catch(() => {});
   guardar(); elegirVoz(); aplicarTema();
   while(pila.length) cerrarCapa();
   render();
@@ -1569,6 +2127,8 @@ const ACT = {
     if(!(await confirmar('¿Eliminar el tema?', `«${esc(t.es)}» se quita de la lista.${n ? ' Las ' + n + ' clases donde lo anotaste se conservan, pero dirán «tema borrado».' : ''}`, 'Eliminar', true))) return;
     E.temas = E.temas.filter(x => x.id !== t.id);
     for(const p of Object.keys(E.est)) delete E.est[p][t.id];
+    // Las ideas de ese tema se quedan, con su nombre escrito
+    for(const i of E.ideas) if(i.temaId === t.id){ if(!i.titulo) i.titulo = t.es; i.temaId = ''; }
     guardar();
     while(pila.length) cerrarCapa();
     render(); toast('Tema eliminado');
@@ -1633,17 +2193,60 @@ ACT.bajarFoto = async b => {
   toast('Foto guardada en Descargas');
 };
 
+// Ideas, documentos y Jarvis
+Object.assign(ACT, {
+  nuevaIdea(b){ abrirIdea(null, {m:b.dataset.m || ''}); },
+  verIdeas(){ abrirListaIdeas(); },
+  abrirIdea(b){ abrirIdea(b.dataset.id); },
+  iProg(b){ leerIdea(); if(I.prog !== b.dataset.v){ I.prog = b.dataset.v; I.temaId = ''; } pintarIdea(); },
+  iMat(b){ leerIdea(); const v = b.dataset.v; I.material = I.material.includes(v) ? I.material.filter(x => x !== v) : I.material.concat(v); pintarIdea(); },
+  iEstado(b){ leerIdea(); I.estado = b.dataset.v; pintarIdea(); },
+  iParaProx(b){ leerIdea(); I.para = I.para === b.dataset.v ? '' : b.dataset.v; pintarIdea(); },
+  iDoc(b){
+    leerIdea();
+    const i = b.dataset.src === 'camara' ? $('#inDocFoto') : b.dataset.src === 'galeria' ? $('#inDocGaleria') : $('#inDoc');
+    i.value = ''; i.click();
+  },
+  iQuitarDoc(b){
+    leerIdea();
+    const id = b.dataset.id;
+    I.docs = I.docs.filter(x => x.id !== id);
+    if(I.nuevos.includes(id)){ I.nuevos = I.nuevos.filter(x => x !== id); DDB.del(id).catch(() => {}); } else I.quitados.push(id);
+    pintarIdea();
+  },
+  abrirDoc(b){ abrirDoc(b.dataset.id); },
+  bajarDoc(b){ bajarDoc(b.dataset.id); },
+  guardarIdea(){ guardarIdea(false); },
+  guardarEnviarIdea(){ guardarIdea(true); },
+  async borrarIdea(){
+    if(!I || !I.id) return;
+    const id = I.id, idea = ideaPorId(id); if(!idea) return;
+    if(!(await confirmar('¿Eliminar la idea?', `Se borra «${esc(tituloIdea(idea))}»${idea.docs.length ? ' y sus ' + plural(idea.docs.length, 'documento', 'documentos') : ''}. Si ya tienes el material, mejor márcala «Archivada».`, 'Eliminar', true))) return;
+    const docs = idea.docs.map(x => x.id).concat(I ? I.nuevos : []);
+    E.ideas = E.ideas.filter(x => x.id !== id);
+    guardar();
+    if(I) I.guardado = true;
+    cerrarCapa();
+    borrarDocs(docs);
+    refrescarCapas();
+    toast('Idea eliminada');
+  },
+  enviarJarvis(){ enviarJarvis(); },
+});
+
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
   if(!b || b.disabled) return;
   const f = ACT[b.dataset.act];
   if(f) f(b, e);
 });
-const CAMPOS_F = {fResumen:'resumen', fDeber:'deber', fProximo:'proximo'};
+const CAMPOS_F = {fResumen:'resumen', fFunciono:'funciono', fDeber:'deber', fProximo:'proximo'};
+const CAMPOS_I = {iTitulo:'titulo', iQue:'que'};
 document.addEventListener('input', e => {
   if(e.target.id === 'qBuscar'){ U.q = e.target.value; const r = $('#resBuscar'); if(r) r.innerHTML = resultadosBusqueda(); }
   // Lo que se escribe en el formulario queda guardado al instante (no se pierde al agregar fotos o tocar botones)
   if(F && CAMPOS_F[e.target.id]) F[CAMPOS_F[e.target.id]] = e.target.value;
+  if(I && CAMPOS_I[e.target.id]) I[CAMPOS_I[e.target.id]] = e.target.value;
 });
 async function recibirFotos(files){
   if(!F || !files || !files.length) return;
@@ -1661,6 +2264,7 @@ async function recibirFotos(files){
 $('#inFoto').addEventListener('change', e => recibirFotos(Array.from(e.target.files || [])));
 $('#inGaleria').addEventListener('change', e => recibirFotos(Array.from(e.target.files || [])));
 $('#inCopia').addEventListener('change', e => { const f = e.target.files && e.target.files[0]; if(f) restaurarDesde(f); });
+for(const s of ['#inDoc', '#inDocFoto', '#inDocGaleria']) $(s).addEventListener('change', e => recibirDocs(Array.from(e.target.files || [])));
 
 // ---------- Arranque ----------
 cargar();
@@ -1674,5 +2278,7 @@ if(HAY_VOZ){
 try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); }catch(e){}
 if(window.matchMedia) window.matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', aplicarTema);
 render();
+// Si llegaron archivos desde otra app (Compartir → Diario), se ofrece guardarlos en una idea
+revisarEntrada();
 // Al volver a la app (por ejemplo, al día siguiente), se actualiza «Hoy te toca»
 document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible' && !pila.length) render(); });

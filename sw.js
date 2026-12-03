@@ -1,8 +1,12 @@
 /* Guarda la app en el celular para que abra sin internet.
    Con internet trae la versión nueva; sin internet, o si la red tarda más de 4 segundos, usa la copia guardada.
-   Solo toca sus propias copias (las que empiezan con «di-»): en el mismo sitio vive también Cuentas de la casa. */
-const VERSION = 'di-v2';
-const ARCHIVOS = ['./', './index.html', './contenido.js?v=2', './temarios.js?v=2', './app.js?v=2', './manifest.webmanifest', './icono-192.png', './icono-512.png'];
+   Solo toca sus propias copias (las que empiezan con «di-»): en el mismo sitio vive también Cuentas de la casa.
+   Versión 3: también recibe los archivos que se comparten desde otras apps (Compartir → Diario),
+   los deja en el cajón «entrada» de la base del Diario y abre la app para que elija en qué idea guardarlos. */
+const VERSION = 'di-v3';
+const ARCHIVOS = ['./', './index.html', './contenido.js?v=3', './temarios.js?v=3', './app.js?v=3', './manifest.webmanifest', './icono-192.png', './icono-512.png'];
+// La misma base que usa app.js: si cambia la versión, hay que cambiarla en los dos archivos
+const BD_NOMBRE = 'diario_ingles_fotos', BD_VERSION = 2;
 
 function guardarTodo(){
   return caches.open(VERSION).then(c => c.addAll(ARCHIVOS.map(u => new Request(u, {cache: 'reload'}))));
@@ -25,8 +29,46 @@ self.addEventListener('message', e => {
     if (faltan.length) await c.addAll(faltan.map(u => new Request(u, {cache: 'reload'}))).catch(() => {});
   })());
 });
+
+// ---------- Archivos compartidos desde otras apps ----------
+function abrirBD(){
+  return new Promise((ok, mal) => {
+    const r = indexedDB.open(BD_NOMBRE, BD_VERSION);
+    r.onupgradeneeded = () => { for (const s of ['fotos', 'docs', 'entrada']) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s); };
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => mal(r.error);
+    r.onblocked = () => mal(new Error('La base está ocupada'));
+  });
+}
+async function guardarEntrada(items){
+  const db = await abrirBD();
+  try {
+    await new Promise((ok, mal) => {
+      const t = db.transaction('entrada', 'readwrite'), s = t.objectStore('entrada');
+      const base = 'e' + Date.now().toString(36);
+      items.forEach((v, i) => s.put(v, base + '-' + i));
+      t.oncomplete = ok; t.onerror = () => mal(t.error); t.onabort = () => mal(t.error);
+    });
+  } finally { db.close(); }
+}
+async function recibirCompartido(req){
+  try {
+    const fd = await req.formData();
+    const items = [];
+    for (const f of fd.getAll('archivos')) if (f && typeof f !== 'string' && f.size) items.push({nombre: f.name || 'archivo', tipo: f.type || '', blob: f, t: Date.now()});
+    const titulo = String(fd.get('title') || ''), texto = String(fd.get('text') || ''), url = String(fd.get('url') || '');
+    if (titulo || texto || url) items.push({titulo, texto, url, t: Date.now()});
+    if (items.length) await guardarEntrada(items);
+  } catch (err) {}
+  return Response.redirect(new URL('./?recibido=1', self.registration.scope).href, 303);
+}
+
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
+  if (e.request.method === 'POST' && url.origin === location.origin && url.pathname === new URL('./recibir', self.registration.scope).pathname) {
+    e.respondWith(recibirCompartido(e.request));
+    return;
+  }
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   if (!url.pathname.startsWith(new URL(self.registration.scope).pathname)) return;
   const nav = e.request.mode === 'navigate';

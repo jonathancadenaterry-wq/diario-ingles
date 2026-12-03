@@ -200,6 +200,20 @@ button{cursor:pointer}
 .mini-chips span.d{background:var(--warn-soft);color:var(--warn)}
 .mini-chips span.ok{background:var(--ok-soft);color:var(--ok)}
 .vacio{text-align:center;color:var(--muted);padding:26px 16px;font-size:.95rem}
+/* Versión 3: ideas para adelantar, documentos y Jarvis */
+.card-cab{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.lista-ideas{display:flex;flex-direction:column;gap:8px}
+.reg.idea .t{overflow-wrap:anywhere}
+.aviso.jarvis{border-left-color:var(--ok)}
+.opciones{display:flex;flex-direction:column;gap:8px;margin:4px 0 12px}
+.docs{display:flex;flex-direction:column;gap:6px}
+.doc-fila{display:flex;align-items:center;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:4px 6px 4px 10px}
+.doc-fila.grande{border-color:var(--warn);background:var(--warn-soft)}
+.doc-ico{font-size:1.4rem;flex:none}
+.doc-tx{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:1px;background:none;border:none;text-align:left;padding:6px 0}
+.doc-tx b{font-size:.9rem;overflow-wrap:anywhere}
+.doc-tx span{font-size:.78rem;color:var(--muted)}
+.x-doc{flex:none;width:38px;height:38px;border-radius:10px;border:1px solid var(--line);background:none;color:var(--muted);font-weight:800}
 
 /* Temas */
 .tema-item{display:flex;align-items:center;gap:12px;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px 14px;width:100%;text-align:left}
@@ -355,10 +369,13 @@ textarea{min-height:84px;resize:vertical;line-height:1.4}
 <input type="file" id="inFoto" accept="image/*" capture="environment" multiple hidden>
 <input type="file" id="inGaleria" accept="image/*" multiple hidden>
 <input type="file" id="inCopia" accept=".json,application/json,text/plain" hidden>
+<input type="file" id="inDoc" accept="application/pdf,.pdf,image/*,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation,text/plain" multiple hidden>
+<input type="file" id="inDocFoto" accept="image/*" capture="environment" hidden>
+<input type="file" id="inDocGaleria" accept="image/*" multiple hidden>
 
-<script src="contenido.js?v=2"></script>
-<script src="temarios.js?v=2"></script>
-<script src="app.js?v=2"></script>
+<script src="contenido.js?v=3"></script>
+<script src="temarios.js?v=3"></script>
+<script src="app.js?v=3"></script>
 <script>
 if('serviceWorker' in navigator){
   window.addEventListener('load', ()=>{
