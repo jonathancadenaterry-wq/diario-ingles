@@ -2,9 +2,10 @@
    Con internet trae la versión nueva; sin internet, o si la red tarda más de 4 segundos, usa la copia guardada.
    Solo toca sus propias copias (las que empiezan con «di-»): en el mismo sitio vive también Cuentas de la casa.
    Versión 3: también recibe los archivos que se comparten desde otras apps (Compartir → Diario),
-   los deja en el cajón «entrada» de la base del Diario y abre la app para que elija en qué idea guardarlos. */
-const VERSION = 'di-v3';
-const ARCHIVOS = ['./', './index.html', './contenido.js?v=3', './temarios.js?v=3', './app.js?v=3', './manifest.webmanifest', './icono-192.png', './icono-512.png'];
+   los deja en el cajón «entrada» de la base del Diario y abre la app para que elija en qué idea guardarlos.
+   Versión 4: las imágenes de las ideas van a Jarvis como PDF con su nombre (cambia solo app.js). */
+const VERSION = 'di-v4';
+const ARCHIVOS = ['./', './index.html', './contenido.js?v=3', './temarios.js?v=3', './app.js?v=4', './manifest.webmanifest', './icono-192.png', './icono-512.png'];
 // La misma base que usa app.js: si cambia la versión, hay que cambiarla en los dos archivos
 const BD_NOMBRE = 'diario_ingles_fotos', BD_VERSION = 2;
 

@@ -5,7 +5,7 @@
    y antes se guarda aparte una copia intacta de los datos de la versión 1.
    La versión 3 agrega las ideas para adelantar (con documentos), el envío del diario a Jarvis por Telegram
    y la recepción de archivos compartidos desde otras apps. No cambia nada de lo ya anotado. */
-const VERSION_APP = 3;
+const VERSION_APP = 4;
 const CLAVE = 'diario_ingles_v1';               // la misma clave de la versión 1: así no se pierde nada
 const CLAVE_ANTES_V2 = 'diario_ingles_antes_de_v2';
 const C = CONTENIDO, T2 = TEMARIOS;
@@ -1353,17 +1353,118 @@ async function compartirConRespaldo(files, titulo){
   }
   return r;
 }
-// Documentos de las ideas que se pueden mandar por el menú Compartir (y los que no)
-async function docsParaEnviar(ideas, soloNuevos){
-  const files = [], enviados = [], aMano = [], grandes = [];
-  for(const i of ideas) for(const x of (i.docs || [])){
-    if(soloNuevos && x.enviado) continue;
-    if(x.tam > LIMITE_TG){ grandes.push(x); continue; }
-    if(!compartible(x.tipo, x.nombre)){ aMano.push(x); continue; }
-    const b = await DDB.get(x.id).catch(() => null);
-    if(b){ files.push(new File([b], x.nombre, {type:b.type || x.tipo})); enviados.push(x); }
+// Las imágenes de las ideas van a Jarvis como PDF de una página con el mismo nombre
+// (Screenshot_x.jpg → Screenshot_x.pdf). Telegram manda las fotos comprimidas y sin su nombre;
+// un PDF llega como documento, tal cual y con su nombre, y así Jarvis sabe de qué idea es.
+// El PDF se arma aquí mismo, sin servicios externos. Un JPEG entra sin recomprimir; lo demás
+// (PNG, WebP, GIF, o un JPEG girado o en CMYK) pasa por un lienzo a JPEG de calidad 0,95.
+// Las fotos del pizarrón no pasan por aquí: siguen yendo como fotos.
+const esImagenDoc = x => /^image\//.test(x.tipo || '') || /\.(jpe?g|png|webp|gif)$/i.test(x.nombre || '');
+const nombrePDF = n => n.replace(/\.[a-z0-9]{2,5}$/i, '') + '.pdf';
+// ¿El JPEG trae una rotación EXIF distinta de la normal? (si la trae, el PDF lo mostraría acostado)
+function exifGirado(u8, ini, fin){
+  if(ini + 14 > fin || String.fromCharCode(u8[ini], u8[ini + 1], u8[ini + 2], u8[ini + 3]) !== 'Exif') return false;
+  const t = ini + 6, le = u8[t] === 0x49;
+  const v16 = p => le ? u8[p] | (u8[p + 1] << 8) : (u8[p] << 8) | u8[p + 1];
+  const v32 = p => (le ? (u8[p] | (u8[p + 1] << 8) | (u8[p + 2] << 16) | (u8[p + 3] << 24)) : ((u8[p] << 24) | (u8[p + 1] << 16) | (u8[p + 2] << 8) | u8[p + 3])) >>> 0;
+  const ifd = t + v32(t + 4);
+  if(ifd + 2 > fin) return false;
+  for(let k = 0, n = v16(ifd); k < n; k++){
+    const e = ifd + 2 + k * 12;
+    if(e + 12 > fin) break;
+    if(v16(e) === 0x0112) return v16(e + 8) > 1;
   }
-  return {files, enviados, aMano, grandes};
+  return false;
+}
+// Ancho, alto y canales de un JPEG (marcador SOF), sin decodificarlo; null si no es un JPEG legible
+function infoJPEG(u8){
+  if(u8.length < 4 || u8[0] !== 0xFF || u8[1] !== 0xD8) return null;
+  let i = 2, girado = false;
+  while(i + 9 < u8.length){
+    if(u8[i] !== 0xFF){ i++; continue; }
+    const m = u8[i + 1];
+    if(m === 0xFF){ i++; continue; }
+    if(m === 0x01 || (m >= 0xD0 && m <= 0xD8)){ i += 2; continue; }
+    if(m === 0xD9 || m === 0xDA) break;
+    const largo = (u8[i + 2] << 8) | u8[i + 3];
+    if(m === 0xE1 && exifGirado(u8, i + 4, i + 2 + largo)) girado = true;
+    if(m >= 0xC0 && m <= 0xCF && m !== 0xC4 && m !== 0xC8 && m !== 0xCC)
+      return {alto:(u8[i + 5] << 8) | u8[i + 6], ancho:(u8[i + 7] << 8) | u8[i + 8], canales:u8[i + 9], girado};
+    i += 2 + largo;
+  }
+  return null;
+}
+// PDF 1.4 de una página del tamaño de la imagen (96 puntos por pulgada), con el JPEG adentro tal cual
+function pdfConJPEG(jpeg, ancho, alto, canales){
+  const W = Math.round(ancho * 75) / 100, H = Math.round(alto * 75) / 100;
+  const enc = new TextEncoder(), partes = [], pos = [];
+  let tam = 0;
+  const add = p => { const b = typeof p === 'string' ? enc.encode(p) : p; partes.push(b); tam += b.length; };
+  add(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2D, 0x31, 0x2E, 0x34, 0x0A, 0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A]));  // %PDF-1.4 y una línea binaria
+  const obj = (n, cuerpo) => { pos[n] = tam; add(`${n} 0 obj\n${cuerpo}\nendobj\n`); };
+  obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+  obj(3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>`);
+  pos[4] = tam;
+  add(`4 0 obj\n<< /Type /XObject /Subtype /Image /Width ${ancho} /Height ${alto} /ColorSpace /${canales === 1 ? 'DeviceGray' : 'DeviceRGB'} /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>\nstream\n`);
+  add(jpeg);
+  add('\nendstream\nendobj\n');
+  const dibujo = `q ${W} 0 0 ${H} 0 0 cm /Im0 Do Q`;
+  obj(5, `<< /Length ${dibujo.length} >>\nstream\n${dibujo}\nendstream`);
+  const xref = tam;
+  let x = 'xref\n0 6\n0000000000 65535 f \n';
+  for(let n = 1; n <= 5; n++) x += String(pos[n]).padStart(10, '0') + ' 00000 n \n';
+  add(x + `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return new Blob(partes, {type:'application/pdf'});
+}
+async function imagenAPDF(blob){
+  let u8 = new Uint8Array(await blob.arrayBuffer());
+  let info = infoJPEG(u8);
+  if(!info || info.girado || !(info.canales === 1 || info.canales === 3) || !info.ancho || !info.alto){
+    const bmp = await createImageBitmap(blob, {imageOrientation:'from-image'});
+    const cv = document.createElement('canvas');
+    cv.width = bmp.width; cv.height = bmp.height;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);   // lo transparente de un PNG queda blanco
+    g.drawImage(bmp, 0, 0);
+    const j = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.95));
+    if(!j) throw new Error('El lienzo no dio un JPEG');
+    u8 = new Uint8Array(await j.arrayBuffer());
+    info = infoJPEG(u8);
+    if(!info) throw new Error('JPEG ilegible');
+  }
+  return pdfConJPEG(u8, info.ancho, info.alto, info.canales);
+}
+// Documentos de las ideas que se pueden mandar por el menú Compartir (y los que no).
+// comoPDF: {id del documento: {nombre, tipo, tam, original}} de las imágenes que van convertidas en PDF.
+async function docsParaEnviar(ideas, soloNuevos){
+  const files = [], enviados = [], aMano = [], grandes = [], comoPDF = {};
+  for(const i of ideas){
+    const nombres = new Set((i.docs || []).map(x => (x.nombre || '').toLowerCase()));
+    for(const x of (i.docs || [])){
+      if(soloNuevos && x.enviado) continue;
+      if(x.tam > LIMITE_TG){ grandes.push(x); continue; }
+      if(!compartible(x.tipo, x.nombre)){ aMano.push(x); continue; }
+      const b = await DDB.get(x.id).catch(() => null);
+      if(!b) continue;
+      if(esImagenDoc(x)){
+        try{
+          let n = nombrePDF(x.nombre);
+          if(nombres.has(n.toLowerCase())) n = n.replace(/\.pdf$/, '') + '-imagen.pdf';   // la idea ya tiene un PDF con ese nombre
+          const pdf = await imagenAPDF(b);
+          if(pdf.size <= LIMITE_TG){
+            files.push(new File([pdf], n, {type:'application/pdf'}));
+            comoPDF[x.id] = {nombre:n, tipo:'application/pdf', tam:pdf.size, original:x.nombre};
+            enviados.push(x);
+            continue;
+          }
+        }catch(e){}   // si no se pudo convertir, va la imagen tal cual
+      }
+      files.push(new File([b], x.nombre, {type:b.type || x.tipo}));
+      enviados.push(x);
+    }
+  }
+  return {files, enviados, aMano, grandes, comoPDF};
 }
 function avisoNoEnviados(aMano, grandes){
   const partes = [];
@@ -1372,20 +1473,22 @@ function avisoNoEnviados(aMano, grandes){
   return partes.join(' ');
 }
 const nombreArchivo = s => norm(s).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'idea';
-function lineaIdea(i, docsAqui, docsAMano){
+// comoPDF (de docsParaEnviar): las imágenes que van en PDF figuran con el nombre del PDF, el mismo del archivo enviado
+function lineaIdea(i, docsAqui, docsAMano, comoPDF = {}){
   const tm = i.temaId ? temaPorId(i.temaId) : null;
   const est = (ESTADOS_IDEA[i.estado] || ESTADOS_IDEA.nueva)[0];
   let t = `- [${est}] ${progNombre(i.prog)} · ${tituloIdea(i)}${tm ? ' (tema de la lista)' : ''}`;
   if(i.material && i.material.length) t += ` · Quiere: ${i.material.join(', ')}`;
   if(i.para) t += ` · Para: ${fCorta(i.para)}`;
   if(i.que) t += `\n  Detalles: ${i.que.replace(/\s+/g, ' ')}`;
-  if((i.docs || []).length) t += `\n  Documentos: ${i.docs.map(x => x.nombre + (docsAqui.includes(x.id) ? ' (va con este envío)' : docsAMano.includes(x.id) ? ' (te lo manda a mano)' : x.enviado ? ' (ya enviado antes)' : '')).join(', ')}`;
+  if((i.docs || []).length) t += `\n  Documentos: ${i.docs.map(x => comoPDF[x.id] ? `${comoPDF[x.id].nombre} (va con este envío; es la imagen ${x.nombre} en PDF)`
+    : x.nombre + (docsAqui.includes(x.id) ? ' (va con este envío)' : docsAMano.includes(x.id) ? ' (te lo manda a mano)' : x.enviado ? ' (ya enviado antes)' : '')).join(', ')}`;
   return t + '\n';
 }
-function datosIdea(i){
+function datosIdea(i, comoPDF = {}){
   return {id:i.id, programa:i.prog, asignatura:progNombre(i.prog), tema:i.temaId || null, titulo:tituloIdea(i), material:i.material, detalles:i.que,
     para:i.para || null, estado:i.estado, creada:i.creado ? new Date(i.creado).toISOString() : null,
-    documentos:(i.docs || []).map(x => ({nombre:x.nombre, tipo:x.tipo, tam:x.tam, enviado:!!x.enviado}))};
+    documentos:(i.docs || []).map(x => comoPDF[x.id] ? {...comoPDF[x.id], enviado:!!x.enviado} : {nombre:x.nombre, tipo:x.tipo, tam:x.tam, enviado:!!x.enviado})};
 }
 function proximaClaseCurso(par){
   const p = parPorId(par); if(!p || !p.horario.length) return '';
@@ -1429,7 +1532,7 @@ function lineaClase(c, desde){
   if((c.fotos || []).length) t += `\n  Fotos: ${c.fotos.length}`;
   return t + '\n';
 }
-function datosJarvis(desde){
+function datosJarvis(desde, comoPDF = {}){
   const hace60 = iso(new Date(Date.now() - 60 * 86400000));
   return {
     formato:'diario-para-jarvis', version:1, generado:new Date().toISOString(),
@@ -1443,10 +1546,10 @@ function datosJarvis(desde){
     clases:E.clases.filter(c => c.fecha >= hace60).sort(ordenClase).map(c => ({id:c.id, fecha:c.fecha, hora:c.hora || '', curso:c.par, tipo:c.tipo,
       motivo:c.motivo || '', tema:c.temaId || null, hicimos:c.hicimos || [], como:c.como || '', resumen:c.resumen || '', funciono:c.funciono || '',
       deber:c.deber || '', deberRevisado:!!c.deberRev, proximo:c.proximo || '', fotos:(c.fotos || []).length, nueva:(c.mod || c.creado || 0) > desde})),
-    ideas:ordenIdeas(E.ideas).map(datosIdea),
+    ideas:ordenIdeas(E.ideas).map(i => datosIdea(i, comoPDF)),
   };
 }
-function paqueteJarvis(desde, docsAqui, docsAMano, nFotos){
+function paqueteJarvis(desde, docsAqui, docsAMano, nFotos, comoPDF = {}){
   const ahoraD = new Date();
   const hace14 = iso(new Date(Date.now() - 14 * 86400000));
   let t = `DIARIO DE CLASES → JARVIS\n`;
@@ -1460,8 +1563,8 @@ function paqueteJarvis(desde, docsAqui, docsAMano, nFotos){
   const cl = E.clases.filter(c => c.fecha >= hace14).sort(ordenClase);
   t += `\n== CLASES ANOTADAS (últimos 14 días) ==\n` + (cl.length ? cl.map(c => lineaClase(c, desde)).join('') : '- Ninguna\n');
   const act = ideasActivas();
-  t += `\n== IDEAS PARA ADELANTAR ==\n` + (act.length ? act.map(i => lineaIdea(i, docsAqui, docsAMano)).join('') : '- Ninguna\n');
-  t += `\n== DATOS (JSON) ==\n` + JSON.stringify(datosJarvis(desde), null, 1) + '\n';
+  t += `\n== IDEAS PARA ADELANTAR ==\n` + (act.length ? act.map(i => lineaIdea(i, docsAqui, docsAMano, comoPDF)).join('') : '- Ninguna\n');
+  t += `\n== DATOS (JSON) ==\n` + JSON.stringify(datosJarvis(desde, comoPDF), null, 1) + '\n';
   return t;
 }
 // Envío del día: el diario completo, las ideas nuevas con sus documentos y, si quiere, las fotos nuevas
@@ -1477,10 +1580,10 @@ async function enviarJarvis(){
   }
   toast('Preparando el envío…');
   const nuevas = E.ideas.filter(i => i.estado === 'nueva');
-  const {files:docs, enviados, aMano, grandes} = await docsParaEnviar(nuevas, true);
+  const {files:docs, enviados, aMano, grandes, comoPDF} = await docsParaEnviar(nuevas, true);
   const fotos = [];
   if(conFotos) for(const id of fotoIds){ const b = await FDB.get(id).catch(() => null); if(b) fotos.push(new File([b], 'pizarra-' + id + '.jpg', {type:'image/jpeg'})); }
-  const texto = paqueteJarvis(desde, enviados.map(x => x.id), aMano.map(x => x.id), fotos.length);
+  const texto = paqueteJarvis(desde, enviados.map(x => x.id), aMano.map(x => x.id), fotos.length, comoPDF);
   const archivo = new File([texto], 'diario-para-jarvis-' + hoyISO() + '.txt', {type:'text/plain'});
   const r = await compartirConRespaldo([archivo, ...fotos, ...docs], 'Diario de Clases para Jarvis');
   if(r === 'cancelado'){ toast('Envío cancelado'); return; }
@@ -1498,13 +1601,13 @@ async function enviarJarvis(){
 // Envío de una sola idea con todos sus documentos
 async function enviarIdea(idea){
   toast('Preparando la idea…');
-  const {files:docs, enviados, aMano, grandes} = await docsParaEnviar([idea], false);
+  const {files:docs, enviados, aMano, grandes, comoPDF} = await docsParaEnviar([idea], false);
   let t = `IDEA PARA ADELANTAR → JARVIS\nGenerado: ${fLarga(hoyISO())} de ${new Date().getFullYear()}, ${hhmm(new Date())}\n`;
   t += `Formato: idea-para-jarvis v1. El bloque DATOS (JSON) del final es la fuente.\n\n`;
-  t += lineaIdea(idea, enviados.map(x => x.id), aMano.map(x => x.id));
+  t += lineaIdea(idea, enviados.map(x => x.id), aMano.map(x => x.id), comoPDF);
   const cs = cursosProg(idea.prog);
   if(cs.length){ t += `\nAvance de los cursos de este grado:`; for(const p of cs) t += avanceCursoTxt(p); }
-  t += `\n== DATOS (JSON) ==\n` + JSON.stringify({formato:'idea-para-jarvis', version:1, generado:new Date().toISOString(), idea:datosIdea(idea)}, null, 1) + '\n';
+  t += `\n== DATOS (JSON) ==\n` + JSON.stringify({formato:'idea-para-jarvis', version:1, generado:new Date().toISOString(), idea:datosIdea(idea, comoPDF)}, null, 1) + '\n';
   const archivo = new File([t], 'idea-para-jarvis-' + nombreArchivo(tituloIdea(idea)) + '.txt', {type:'text/plain'});
   const r = await compartirConRespaldo([archivo, ...docs], 'Idea para Jarvis');
   if(r === 'cancelado'){ toast('Envío cancelado'); return; }
