@@ -4,10 +4,14 @@
    La versión 1 era solo de Inglés. Al abrir la 2 se agregan las otras asignaturas sin tocar lo ya anotado,
    y antes se guarda aparte una copia intacta de los datos de la versión 1.
    La versión 3 agrega las ideas para adelantar (con documentos), el envío del diario a Jarvis por Telegram
-   y la recepción de archivos compartidos desde otras apps. No cambia nada de lo ya anotado. */
-const VERSION_APP = 4;
+   y la recepción de archivos compartidos desde otras apps. No cambia nada de lo ya anotado.
+   La versión 5 trae el horario de diciembre de 2026, la asignatura Animación a la lectura, la lista desplegable
+   de unidades y la opción de ocultar las asignaturas o cursos que ya no da (lo anotado nunca se borra).
+   Antes de cambiar el horario se guarda aparte una copia intacta de los datos. */
+const VERSION_APP = 5;
 const CLAVE = 'diario_ingles_v1';               // la misma clave de la versión 1: así no se pierde nada
 const CLAVE_ANTES_V2 = 'diario_ingles_antes_de_v2';
+const CLAVE_ANTES_V5 = 'diario_ingles_antes_de_v5';
 const C = CONTENIDO, T2 = TEMARIOS;
 const COLORES = ['#2F6FDE','#D9731A','#1F9A5A','#9B4DCA','#C23B5A','#0F8B9A'];
 const COLOR_HOY = '#3B4CC0';
@@ -27,6 +31,7 @@ const cap = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
 const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[¿?¡!.,;:«»"“”'’]/g, ' ').replace(/\s+/g, ' ').trim();
 const esperar = ms => new Promise(r => setTimeout(r, ms));
 const plural = (n, uno, varios) => n + ' ' + (n === 1 ? uno : varios);
+const listaY = l => l.length > 1 ? l.slice(0, -1).join(', ') + ' y ' + l[l.length - 1] : (l[0] || '');
 
 const IC = {
   parla:'<svg viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 010 7M18.5 5.5a9 9 0 010 13"/></svg>',
@@ -57,6 +62,7 @@ const PH = {
   mat:{resumen:'Ej.: Suma de enteros con la recta; hicieron 10 ejercicios y 3 pasaron a la pizarra.', deber:'Ej.: Ficha, ejercicios 1 al 6'},
   eca:{resumen:'Ej.: Leímos sobre la caricatura y empezaron el dibujo en la cuadrícula; falta pintar.', deber:'Ej.: Terminar de pintar el dibujo'},
   soc:{resumen:'Ej.: Abrimos con la pregunta de Beringia, hicimos el juicio de las teorías y llenaron el boleto de salida.', deber:'Ej.: Preguntar a un familiar qué recuerda de 1995'},
+  lec:{resumen:'Ej.: Conté el inicio de Tío Conejo de memoria, lo leyeron en parejas con voces y conversamos.', deber:'Ej.: Preguntar en casa otro cuento de Tío Conejo'},
   otro:{resumen:'Ej.: Qué se explicó, qué hicieron y cómo respondieron.', deber:'Ej.: Ejercicios de la página 20'},
 };
 
@@ -101,6 +107,84 @@ function sembrarV2(X){
     }
   }
 }
+// ---------- Versión 5: horario de diciembre de 2026 y Animación a la lectura ----------
+// Se aplica una sola vez (marca X.horarioV5). Reemplaza las horas de todos los cursos por las del horario nuevo
+// y oculta los cursos que quedan sin horas: son los que ya no da. No borra clases, temas, avance ni ideas.
+function nuevoCambio(X, tipo, texto, t){
+  X.cambios = Array.isArray(X.cambios) ? X.cambios : [];
+  X.cambios.push({t:t || ahora(), tipo, texto});
+  if(X.cambios.length > 40) X.cambios = X.cambios.slice(-40);
+}
+function nombreCursoEn(X, p){
+  const pr = X.programas.find(q => q.id === p.prog), m = pr && X.materias.find(x => x.id === pr.materia);
+  return (m ? m.corto + ' ' : '') + p.nombre;
+}
+// Usa la asignatura de lectura que ya exista (si Jonathan la creó a mano) o la crea
+function asegurarLectura(X){
+  const L = T2.lectura.materia;
+  let m = X.materias.find(x => x.id === L.id) || X.materias.find(x => /lectura|animacion/.test(norm(x.nombre)));
+  if(m) return {m, creada:false};
+  m = {...L, hicimos:L.hicimos.slice(), color:colorLibre(T2.coloresMateria, X.materias.map(x => x.color))};
+  X.materias.push(m);
+  return {m, creada:true};
+}
+// Busca el curso del horario entre los de la app (por su id, o por asignatura, grado y paralelo); si no está, lo crea
+function cursoParaHorario(X, spec, mid){
+  const progDe = p => X.programas.find(q => q.id === p.prog);
+  const materiaDe = p => (progDe(p) || {}).materia || '';
+  const gradoDe = p => norm((progDe(p) || {}).nombre).replace(/\D/g, '');
+  const letraDe = p => norm(p.nombre).split(' ').pop();
+  let p = X.paralelos.find(x => x.id === spec.id && materiaDe(x) === mid)
+    || X.paralelos.find(x => materiaDe(x) === mid && gradoDe(x) === spec.grado && letraDe(x) === spec.letra.toLowerCase());
+  if(!p){ const cand = X.paralelos.filter(x => materiaDe(x) === mid && gradoDe(x) === spec.grado); if(cand.length === 1) p = cand[0]; }
+  if(p) return p;
+  let pr = X.programas.find(q => q.materia === mid && norm(q.nombre).replace(/\D/g, '') === spec.grado);
+  if(!pr){
+    pr = {id:mid + spec.grado, materia:mid, nombre:spec.grado + '.º'};
+    if(X.programas.some(q => q.id === pr.id)) pr.id = 'g' + uid();
+    X.programas.push(pr);
+  }
+  const m = X.materias.find(x => x.id === mid);
+  const id = X.paralelos.some(x => x.id === spec.id) ? 'c' + uid() : spec.id;
+  p = {id, prog:pr.id, nombre:pr.nombre + ' ' + spec.letra, color:m ? m.color : '#888', horario:[]};
+  X.paralelos.push(p);
+  X.est[id] = X.est[id] || {};
+  return p;
+}
+// Los 12 temas del plan de lectura, solo si ese grado todavía no tiene temas
+function sembrarTemasLectura(X, pid){
+  if(X.temas.some(t => t.prog === pid)) return 0;
+  let n = 0;
+  for(const [unidad, lista] of T2.lectura.temas) for(const [icono, es, en] of lista){
+    X.temas.push({id:pid + '-' + String(n + 1).padStart(2, '0'), prog:pid, unidad, icono, es, en:en || '', yt:'', vocab:[], frases:[], video:'', notas:'', orden:n});
+    n++;
+  }
+  return n;
+}
+function aplicarHorarioV5(X){
+  const H = T2.horarioDic2026, t = ahora();
+  const lec = asegurarLectura(X);
+  const cursos = {};
+  for(const [k, spec] of Object.entries(H.cursos)) cursos[k] = cursoParaHorario(X, spec, spec.materia === 'lec' ? lec.m.id : spec.materia);
+  const nTemasLec = cursos.lec9A ? sembrarTemasLectura(X, cursos.lec9A.prog) : 0;
+  // El horario nuevo reemplaza al anterior
+  for(const p of X.paralelos) p.horario = [];
+  for(const [dia, hora, k] of H.celdas){ const p = cursos[k]; if(p && !p.horario.some(h => h.dia === dia && h.hora === hora)) p.horario.push({dia, hora}); }
+  for(const [, hora] of H.celdas) if(!X.periodos.includes(hora)) X.periodos.push(hora);
+  X.periodos.sort((a, b) => minutos(a) - minutos(b));
+  // Los cursos del horario se muestran; los que no tienen ninguna hora se ocultan: ya no los da
+  const usados = new Set(Object.values(cursos).map(p => p.id));
+  const ocultos = [];
+  for(const p of X.paralelos){
+    if(usados.has(p.id)){ if(p.oculto){ p.oculto = false; delete p.ocultoEn; delete p.horarioAntes; } }
+    else if(!p.oculto){ p.oculto = true; p.ocultoEn = t; p.horarioAntes = []; ocultos.push(nombreCursoEn(X, p)); }
+  }
+  nuevoCambio(X, 'horario', `Horario nuevo desde el ${fLarga(H.desde)} (${H.celdas.length} períodos por semana)`, t);
+  if(lec.creada) nuevoCambio(X, 'nueva', `Asignatura nueva: ${lec.m.nombre} ${cursos.lec9A ? cursos.lec9A.nombre : ''}`.trim(), t);
+  if(ocultos.length) nuevoCambio(X, 'oculto', `Ya no da: ${ocultos.join(', ')} (no están en el horario nuevo)`, t);
+  X.aviso5 = {ocultos, lectura:lec.creada ? nTemasLec : -1, visto:!X.clases.length && !ocultos.length};
+  X.horarioV5 = t;
+}
 function estadoInicial(){
   const X = {v:2, materias:[], programas:[],
     paralelos:['A','B','C'].map((l, i) => ({id:l, prog:'ing7', nombre:'7.º ' + l, color:COLORES[i], horario:[]})),
@@ -134,6 +218,10 @@ function normalizar(X){
     i.titulo = i.titulo || ''; i.que = i.que || ''; i.para = i.para || ''; i.temaId = i.temaId || '';
   }
   X.ultJarvis = X.ultJarvis || 0;
+  // Versión 5: cursos ocultos (ya no los da), registro de cambios para Jarvis y horario de diciembre
+  X.cambios = Array.isArray(X.cambios) ? X.cambios : [];
+  for(const p of X.paralelos){ p.oculto = !!p.oculto; if(p.oculto && !Array.isArray(p.horarioAntes)) p.horarioAntes = []; }
+  if(!X.horarioV5) aplicarHorarioV5(X);
   return X;
 }
 let E;
@@ -141,9 +229,12 @@ function cargar(){
   let crudo = null, X = null;
   try{ crudo = localStorage.getItem(CLAVE); X = JSON.parse(crudo); }catch(e){ X = null; }
   const migra = !X || !X.v || X.v < 2;
+  const migra5 = !X || !X.horarioV5;
   if(X && migra && crudo){ try{ if(!localStorage.getItem(CLAVE_ANTES_V2)) localStorage.setItem(CLAVE_ANTES_V2, crudo); }catch(e){} }
-  E = normalizar(X) || estadoInicial();
-  if(migra) guardar();
+  // Copia intacta de lo que había antes del horario de diciembre, por si algo hiciera falta
+  if(X && migra5 && crudo){ try{ if(!localStorage.getItem(CLAVE_ANTES_V5)) localStorage.setItem(CLAVE_ANTES_V5, crudo); }catch(e){} }
+  E = normalizar(X) || normalizar(estadoInicial());
+  if(migra || migra5) guardar();
 }
 function guardar(){
   try{ localStorage.setItem(CLAVE, JSON.stringify(E)); return true; }
@@ -158,13 +249,19 @@ const matPorId = id => E.materias.find(m => m.id === id);
 const matDeProg = pid => { const p = progPorId(pid); return p ? matPorId(p.materia) : null; };
 const matDePar = id => { const p = parPorId(id); return p ? matDeProg(p.prog) : null; };
 const temasProg = pid => E.temas.filter(t => t.prog === pid).sort((a, b) => a.orden - b.orden);
-const cursosProg = pid => E.paralelos.filter(p => p.prog === pid).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
-function cursosDe(mid){
+// Versión 5: un curso oculto es uno que ya no da. No sale en la barra, en Hoy, en el horario, en los mapas
+// ni en el avance; sus clases y su avance se conservan y vuelve todo si se muestra otra vez.
+const cursosProg = pid => E.paralelos.filter(p => p.prog === pid && !p.oculto).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+function cursosDe(mid, conOcultos){
   const progs = E.programas.filter(p => p.materia === mid).map(p => p.id);
-  return E.paralelos.filter(p => progs.includes(p.prog)).sort((a, b) => progs.indexOf(a.prog) - progs.indexOf(b.prog) || a.nombre.localeCompare(b.nombre, 'es'));
+  return E.paralelos.filter(p => progs.includes(p.prog) && (conOcultos || !p.oculto)).sort((a, b) => progs.indexOf(a.prog) - progs.indexOf(b.prog) || a.nombre.localeCompare(b.nombre, 'es'));
 }
-const programasDe = mid => E.programas.filter(p => p.materia === mid && E.paralelos.some(c => c.prog === p.id));
+const programasDe = mid => E.programas.filter(p => p.materia === mid && E.paralelos.some(c => c.prog === p.id && !c.oculto));
 const materiasActivas = () => E.materias.filter(m => cursosDe(m.id).length);
+const cursosOcultos = () => E.paralelos.filter(p => p.oculto);
+// Asignatura que ya no da: tiene cursos, pero todos están ocultos
+const materiaOculta = m => !cursosDe(m.id).length && cursosDe(m.id, true).length > 0;
+const horasSemana = mid => cursosDe(mid).reduce((s, p) => s + p.horario.length, 0);
 const esIngles = t => { const m = t && matDeProg(t.prog); return !!m && m.id === 'ing'; };
 const estDe = (par, tema) => (E.est[par] && E.est[par][tema]) || '';
 const ordenClase = (a, b) => (b.fecha.localeCompare(a.fecha)) || (b.creado - a.creado);
@@ -214,7 +311,7 @@ const comoDe = v => T2.como.find(x => x[0] === v);
 // ---------- Horario ----------
 function clasesDelDia(dia){
   const l = [];
-  for(const p of E.paralelos) for(const h of p.horario) if(h.dia === dia) l.push({par:p.id, hora:h.hora});
+  for(const p of E.paralelos) if(!p.oculto) for(const h of p.horario) if(h.dia === dia) l.push({par:p.id, hora:h.hora});
   return l.sort((a, b) => minutos(a.hora) - minutos(b.hora));
 }
 // Une los períodos seguidos de la misma clase en un solo bloque
@@ -492,11 +589,14 @@ function pedirDatos(titulo, campos, ok = 'Guardar', nota = ''){
   return new Promise(res => {
     let r = null;
     const d = abrirCapa(`<div class="dlg" role="dialog" aria-modal="true"><h3>${esc(titulo)}</h3>${nota ? `<p class="peq muted">${nota}</p>` : ''}
-      ${campos.map(c => `<div class="campo"><label for="pd_${c.k}">${esc(c.label)}</label><input type="text" id="pd_${c.k}" value="${esc(c.v || '')}" placeholder="${esc(c.ph || '')}" ${c.max ? `maxlength="${c.max}"` : ''} ${c.lista ? `list="pdl_${c.k}"` : ''} autocomplete="off">
-        ${c.lista ? `<datalist id="pdl_${c.k}">${c.lista.map(o => `<option value="${esc(o)}">`).join('')}</datalist>` : ''}</div>`).join('')}
+      ${campos.map(c => `<div class="campo"><label for="pd_${c.k}">${esc(c.label)}</label><input type="text" id="pd_${c.k}" value="${esc(c.v || '')}" placeholder="${esc(c.ph || '')}" ${c.max ? `maxlength="${c.max}"` : ''} autocomplete="off">
+        ${c.lista && c.lista.length ? `<div class="chips">${[...new Set(c.lista)].map(o => `<button type="button" class="chip" data-llenar="pd_${c.k}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>` : ''}</div>`).join('')}
       <div class="fila"><button class="btn ghost" data-r="0">Cancelar</button><button class="btn" data-r="1">${esc(ok)}</button></div></div>`,
       {cls:'dlg-fondo', alCerrar:() => res(r)});
     d.addEventListener('click', e => {
+      // Las opciones que ya existen van como botones (en Android las sugerencias del teclado no las muestran todas)
+      const ll = e.target.closest('[data-llenar]');
+      if(ll){ const inp = $('#' + ll.dataset.llenar, d); if(inp) inp.value = ll.dataset.v; return; }
       const b = e.target.closest('[data-r]');
       if(b){ if(b.dataset.r === '1'){ r = {}; for(const c of campos) r[c.k] = ($('#pd_' + c.k, d).value || '').trim(); } cerrarCapa(); }
       else if(e.target === d) cerrarCapa();
@@ -527,9 +627,16 @@ function render(){
   $('#fab').hidden = !(!m || seg === 'cursos' || seg === 'diario');
   cargarFotos(app);
 }
-function pintarNav(){
+// Si hay más de 4 asignaturas, en la barra van las 3 con más horas en el horario (en su orden de siempre)
+// y las demás quedan en «Más».
+function navMaterias(){
   const ms = materiasActivas();
-  const visibles = ms.length > 4 ? ms.slice(0, 3) : ms, extra = ms.length > 4 ? ms.slice(3) : [];
+  if(ms.length <= 4) return {visibles:ms, extra:[]};
+  const top = ms.slice().sort((a, b) => horasSemana(b.id) - horasSemana(a.id) || ms.indexOf(a) - ms.indexOf(b)).slice(0, 3);
+  return {visibles:ms.filter(m => top.includes(m)), extra:ms.filter(m => !top.includes(m))};
+}
+function pintarNav(){
+  const {visibles, extra} = navMaterias();
   const items = [{id:'hoy', nombre:'Hoy', ico:'hoy', color:COLOR_HOY}].concat(visibles.map(m => ({id:m.id, nombre:m.corto, ico:m.ico, color:m.color})));
   let h = items.map(it => `<button data-act="tab" data-tab="${esc(it.id)}" class="${U.tab===it.id?'on':''}" style="--c:${it.color}" ${U.tab===it.id?'aria-current="page"':''}><span class="ni">${navIco(it.ico)}</span><span class="lb">${esc(it.nombre)}</span></button>`).join('');
   if(extra.length) h += `<button data-act="mas" class="${extra.some(m => m.id === U.tab)?'on':''}"><span class="ni">${NAVI.mas}</span><span class="lb">Más</span></button>`;
@@ -546,9 +653,21 @@ function avisoCopia(){
   return '';
 }
 
+// Aviso de una sola vez: qué cambió con el horario de diciembre (versión 5)
+function avisoHorarioNuevo(){
+  const a = E.aviso5;
+  if(!a || a.visto) return '';
+  const partes = [`🗓️ <b>Tu horario nuevo ya está cargado</b> (desde el ${esc(fLarga(T2.horarioDic2026.desde))}).`];
+  if(a.lectura >= 0) partes.push(`Agregué <b>Animación a la lectura 9.º A</b>${a.lectura ? ' con los ' + a.lectura + ' temas de tu plan del trimestre' : ''}.`);
+  if(a.ocultos.length) partes.push(`Oculté lo que ya no está en tu horario: <b>${a.ocultos.map(esc).join(', ')}</b>. No se borró nada de lo anotado; si alguna sí la das, muéstrala otra vez en Ajustes.`);
+  partes.push('Jarvis se entera de estos cambios en tu próximo envío.');
+  return `<div class="aviso"><div>${partes.join(' ')}</div>
+    <div class="fila"><button class="btn sm soft" data-act="avisoHorario" data-v="ver">Ver mi horario</button>${a.ocultos.length ? '<button class="btn sm ghost" data-act="avisoHorario" data-v="ajustes">Revisar asignaturas</button>' : ''}<button class="btn sm ghost" data-act="avisoHorario" data-v="ok">Entendido</button></div></div>`;
+}
 function vHoy(){
   let h = `<div class="top"><div><h1>Diario de Clases</h1><div class="sub">${esc(fLarga(hoyISO()))}</div></div>
     <button class="icon-btn" data-act="ajustes" aria-label="Ajustes">${IC.engr}</button></div>`;
+  h += avisoHorarioNuevo();
   h += avisoCopia();
   const tri = lineaTrimestre();
   if(tri) h += `<div class="tri">📅 ${esc(tri)}</div>`;
@@ -597,7 +716,7 @@ function filaHoy(x, futuro){
 function pendientesHTML(){
   const hoyPars = horarioHoy().map(x => x.par);
   const items = [];
-  for(const p of E.paralelos){
+  for(const p of E.paralelos.filter(x => !x.oculto)){
     const np = notaProxima(p.id);
     if(np && hoyPars.includes(p.id)) items.push([0, `<div class="pend info">${badge(p.id, 'largo')}<span><b>Para hoy:</b> ${esc(np)}</span></div>`]);
     const d = deberPendiente(p.id);
@@ -613,9 +732,10 @@ function jarvisHTML(){
   const desde = E.ultJarvis || 0;
   const nCl = E.clases.filter(c => (c.mod || c.creado || 0) > desde).length;
   const nId = E.ideas.filter(i => i.estado === 'nueva').length;
-  if(!nCl && !nId) return desde ? `<div class="tri">🤖 Jarvis está al día · último envío ${esc(cuandoTxt(desde))}</div>` : '';
-  const partes = [nCl ? plural(nCl, 'clase anotada', 'clases anotadas') : '', nId ? plural(nId, 'idea nueva', 'ideas nuevas') : ''].filter(Boolean);
-  return `<div class="aviso jarvis"><div>🤖 <b>Jarvis todavía no tiene:</b> ${partes.join(' y ')}. ${desde ? 'Último envío ' + esc(cuandoTxt(desde)) + '.' : 'Aún no le envías el diario.'}</div>
+  const nCa = E.cambios.filter(x => x.t > desde).length;
+  if(!nCl && !nId && !nCa) return desde ? `<div class="tri">🤖 Jarvis está al día · último envío ${esc(cuandoTxt(desde))}</div>` : '';
+  const partes = [nCl ? plural(nCl, 'clase anotada', 'clases anotadas') : '', nId ? plural(nId, 'idea nueva', 'ideas nuevas') : '', nCa ? 'los cambios de asignaturas y horario' : ''].filter(Boolean);
+  return `<div class="aviso jarvis"><div>🤖 <b>Jarvis todavía no tiene:</b> ${listaY(partes)}. ${desde ? 'Último envío ' + esc(cuandoTxt(desde)) + '.' : 'Aún no le envías el diario.'}</div>
     <div class="fila"><button class="btn sm" data-act="enviarJarvis">📨 Enviar a Jarvis</button></div></div>`;
 }
 function ideaHTML(i){
@@ -1011,7 +1131,9 @@ function pintarForm(){
   const ph = PH[m0 ? m0.id : ''] || PH.otro;
   let h = `<div class="campo"><span class="lbl">${editando ? 'Curso' : 'Curso · si diste lo mismo en otro paralelo, elígelo también'}</span><div class="grupo-cursos">` +
     materiasActivas().map(m => `<div class="gc-fila"><span class="gc-m">${esc(m.icono)} ${esc(m.corto)}</span><div class="chips">${cursosDe(m.id).map(p =>
-      `<button class="chip par-chip ${F.pars.includes(p.id)?'on':''}" data-act="fPar" data-par="${esc(p.id)}"><span class="pt" style="background:${p.color}"></span>${esc(p.nombre)}</button>`).join('')}</div></div>`).join('') + `</div></div>
+      `<button class="chip par-chip ${F.pars.includes(p.id)?'on':''}" data-act="fPar" data-par="${esc(p.id)}"><span class="pt" style="background:${p.color}"></span>${esc(p.nombre)}</button>`).join('')}</div></div>`).join('') +
+    // Al editar una clase vieja de un curso que ya no da, ese curso aparece aparte
+    F.pars.map(parPorId).filter(p => p && p.oculto).map(p => `<div class="gc-fila"><span class="gc-m">🙈 Ya no la doy</span><div class="chips"><button class="chip par-chip on" data-act="fPar" data-par="${esc(p.id)}"><span class="pt" style="background:${p.color}"></span>${esc(nombreLargo(p.id))}</button></div></div>`).join('') + `</div></div>
     <div class="campo"><label for="fFecha">Fecha</label><input type="date" id="fFecha" value="${esc(F.fecha)}" max="${hoyISO()}"><span class="fecha-dia" id="fDia">${F.fecha ? esc(fLarga(F.fecha)) : ''}</span></div>
     <div class="seg"><button class="${F.tipo==='clase'?'on':''}" data-act="fTipo" data-v="clase">Hubo clase</button><button class="${F.tipo==='sin'?'on':''}" data-act="fTipo" data-v="sin">No hubo clase</button></div>`;
 
@@ -1229,7 +1351,7 @@ function pintarIdea(){
   const cu = $('#iCuerpo'); if(!cu || !I) return;
   const scroll = cu.parentElement.scrollTop;
   // Grados con cursos (Matemática 10.º, ECA 9.º…). Si la idea venía de una asignatura, esa va primero.
-  const progs = E.programas.filter(p => E.paralelos.some(c => c.prog === p.id) || p.id === I.prog);
+  const progs = E.programas.filter(p => E.paralelos.some(c => c.prog === p.id && !c.oculto) || p.id === I.prog);
   let h = `<div class="campo"><span class="lbl">Asignatura y grado</span><div class="chips">` +
     progs.map(p => `<button class="chip par-chip ${I.prog === p.id ? 'on' : ''}" data-act="iProg" data-v="${esc(p.id)}"><span class="pt" style="background:${progColor(p.id)}"></span>${esc(progNombre(p.id))}</button>`).join('') + `</div></div>`;
   if(I.prog){
@@ -1520,7 +1642,8 @@ function avanceCursoTxt(p){
 }
 function lineaClase(c, desde){
   const tm = c.temaId ? temaPorId(c.temaId) : null, co = comoDe(c.como);
-  let t = `- ${(c.mod || c.creado || 0) > desde ? '[NUEVA] ' : ''}${fCorta(c.fecha)}${c.hora ? ' ' + c.hora : ''} · ${nombreLargo(c.par)} · `;
+  const pc = parPorId(c.par);
+  let t = `- ${(c.mod || c.creado || 0) > desde ? '[NUEVA] ' : ''}${fCorta(c.fecha)}${c.hora ? ' ' + c.hora : ''} · ${nombreLargo(c.par)}${pc && pc.oculto ? ' (ya no la da)' : ''} · `;
   if(c.tipo === 'sin') return t + `No hubo clase${c.motivo ? ' (' + c.motivo + ')' : ''}${c.resumen ? ' · ' + c.resumen.replace(/\s+/g, ' ') : ''}\n`;
   t += tm ? `${tm.es} (${textoEst(estDe(c.par, tm.id))})` : 'sin tema';
   if((c.hicimos || []).length) t += ` · Hicimos: ${c.hicimos.join(', ')}`;
@@ -1538,16 +1661,41 @@ function datosJarvis(desde, comoPDF = {}){
     formato:'diario-para-jarvis', version:1, generado:new Date().toISOString(),
     envioAnterior:desde ? new Date(desde).toISOString() : null,
     trimestres:E.trimestres, periodos:E.periodos,
-    materias:E.materias.map(m => ({id:m.id, nombre:m.nombre})),
-    programas:E.programas.map(p => ({id:p.id, materia:p.materia, grado:p.nombre, nombre:progNombre(p.id)})),
-    cursos:E.paralelos.map(p => ({id:p.id, programa:p.prog, nombre:nombreLargo(p.id), horario:p.horario})),
-    temas:E.temas.slice().sort((a, b) => a.prog.localeCompare(b.prog) || a.orden - b.orden).map(t => ({id:t.id, programa:t.prog, unidad:t.unidad || '', nombre:t.es, detalle:t.en || '',
+    // Versión 5: «activa/activo: false» = ya no la da (la ocultó). Sus temas no van en «temas».
+    materias:E.materias.map(m => ({id:m.id, nombre:m.nombre, activa:cursosDe(m.id).length > 0})),
+    programas:E.programas.map(p => ({id:p.id, materia:p.materia, grado:p.nombre, nombre:progNombre(p.id), activo:cursosProg(p.id).length > 0})),
+    cursos:E.paralelos.map(p => ({id:p.id, programa:p.prog, nombre:nombreLargo(p.id), activo:!p.oculto, yaNoLaDaDesde:p.oculto && p.ocultoEn ? iso(new Date(p.ocultoEn)) : null, horario:p.horario})),
+    yaNoDa:cursosOcultos().map(p => ({curso:p.id, nombre:nombreLargo(p.id), desde:p.ocultoEn ? iso(new Date(p.ocultoEn)) : null})),
+    cambios:E.cambios.slice(-15).map(x => ({fecha:new Date(x.t).toISOString(), tipo:x.tipo, texto:x.texto, nuevo:x.t > desde})),
+    temas:E.temas.filter(t => cursosProg(t.prog).length).sort((a, b) => a.prog.localeCompare(b.prog) || a.orden - b.orden).map(t => ({id:t.id, programa:t.prog, unidad:t.unidad || '', nombre:t.es, detalle:t.en || '',
       estado:Object.fromEntries(cursosProg(t.prog).map(p => [p.id, textoEst(estDe(p.id, t.id))])), notas:t.notas || ''})),
-    clases:E.clases.filter(c => c.fecha >= hace60).sort(ordenClase).map(c => ({id:c.id, fecha:c.fecha, hora:c.hora || '', curso:c.par, tipo:c.tipo,
-      motivo:c.motivo || '', tema:c.temaId || null, hicimos:c.hicimos || [], como:c.como || '', resumen:c.resumen || '', funciono:c.funciono || '',
+    clases:E.clases.filter(c => c.fecha >= hace60).sort(ordenClase).map(c => ({id:c.id, fecha:c.fecha, hora:c.hora || '', curso:c.par, cursoActivo:!(parPorId(c.par) || {}).oculto, tipo:c.tipo,
+      motivo:c.motivo || '', tema:c.temaId || null, temaNombre:(temaPorId(c.temaId) || {}).es || null, hicimos:c.hicimos || [], como:c.como || '', resumen:c.resumen || '', funciono:c.funciono || '',
       deber:c.deber || '', deberRevisado:!!c.deberRev, proximo:c.proximo || '', fotos:(c.fotos || []).length, nueva:(c.mod || c.creado || 0) > desde})),
     ideas:ordenIdeas(E.ideas).map(i => datosIdea(i, comoPDF)),
   };
+}
+// Cambios de asignaturas y de horario, para que Jarvis no los confunda con datos que faltan
+function cambiosTxt(desde){
+  const nuevos = E.cambios.filter(x => x.t > desde), oc = cursosOcultos();
+  if(!nuevos.length && !oc.length) return '';
+  let t = `\n== CAMBIOS EN ASIGNATURAS Y HORARIO ==\n`;
+  t += nuevos.length ? nuevos.map(x => `- [NUEVO] ${fCorta(iso(new Date(x.t)))}: ${x.texto}\n`).join('') : '- Sin cambios desde el envío anterior.\n';
+  if(oc.length){
+    t += `- YA NO DA (las ocultó en el Diario): ${oc.map(p => nombreLargo(p.id) + (p.ocultoEn ? ' (desde el ' + fCorta(iso(new Date(p.ocultoEn))) + ')' : '')).join(', ')}.\n`;
+    t += `  Si esos cursos ya no aparecen en el avance ni en el horario es porque dejó de darlos, no porque falten datos. No le prepares material de ellos ni los cuentes como pendientes. Sus clases anteriores se conservan como historial.\n`;
+  }
+  return t;
+}
+function horarioTxt(){
+  let t = `\n== HORARIO SEMANAL ==\n`, alguno = false;
+  for(let dia = 1; dia <= 5; dia++){
+    const b = bloquesDelDia(dia);
+    if(!b.length) continue;
+    alguno = true;
+    t += `- ${cap(DIAS[dia])}: ${b.map(x => `${x.hora} ${nombreLargo(x.par)}${x.horas.length > 1 ? ' (' + x.horas.length + ' períodos)' : ''}`).join(' · ')}\n`;
+  }
+  return alguno ? t : '';
 }
 function paqueteJarvis(desde, docsAqui, docsAMano, nFotos, comoPDF = {}){
   const ahoraD = new Date();
@@ -1558,6 +1706,8 @@ function paqueteJarvis(desde, docsAqui, docsAMano, nFotos, comoPDF = {}){
   if(desde) t += `Envío anterior: ${fCorta(iso(new Date(desde)))} ${hhmm(new Date(desde))}. Lo marcado [NUEVA] llegó después.\n`;
   const tri = lineaTrimestre(); if(tri) t += `Trimestre: ${tri}\n`;
   if(nFotos) t += `Con este archivo ${nFotos === 1 ? 'va 1 foto' : 'van ' + nFotos + ' fotos'} del pizarrón.\n`;
+  t += cambiosTxt(desde);
+  t += horarioTxt();
   t += `\n== AVANCE POR CURSO ==`;
   for(const m of materiasActivas()) for(const p of cursosDe(m.id)) t += avanceCursoTxt(p);
   const cl = E.clases.filter(c => c.fecha >= hace14).sort(ordenClase);
@@ -1654,6 +1804,7 @@ async function revisarEntrada(){
 
 // ---------- Editar tema ----------
 let T = null;
+const UNI_NUEVA = '__nueva__';
 function abrirEditarTema(id, prog, unidad){
   const t = id ? temaPorId(id) : null;
   const pid = t ? t.prog : prog;
@@ -1669,7 +1820,10 @@ function abrirEditarTema(id, prog, unidad){
 function leerTema(){
   if(!T) return;
   const v = s => (document.getElementById(s) || {}).value;
-  T.icono = (v('eIcono') || '').trim() || '⭐'; T.es = v('eEs') ?? T.es; T.en = v('eEn') ?? T.en; T.yt = v('eYt') ?? T.yt; T.unidad = v('eUni') ?? T.unidad;
+  T.icono = (v('eIcono') || '').trim() || '⭐'; T.es = v('eEs') ?? T.es; T.en = v('eEn') ?? T.en; T.yt = v('eYt') ?? T.yt;
+  const su = v('eUniSel');
+  if(su === UNI_NUEVA){ T.uniNueva = true; T.unidad = v('eUni') ?? ''; }
+  else if(su != null){ T.uniNueva = false; T.unidad = su; }
   for(const lista of ['vocab', 'frases']) $$(`.ed-palabra[data-lista="${lista}"]`).forEach((row, i) => {
     const x = T[lista][i]; if(!x) return;
     x.en = $('[data-c="en"]', row).value; x.es = $('[data-c="es"]', row).value; x.fig = $('[data-c="fig"]', row).value;
@@ -1679,7 +1833,10 @@ function pintarEditarTema(){
   const cu = $('#tCuerpo'); if(!cu || !T) return;
   const scroll = cu.parentElement.scrollTop;
   const ing = esIngles({prog:T.prog}), m = matDeProg(T.prog), pr = progPorId(T.prog);
+  // Lista desplegable de unidades (versión 5). Antes era un campo de texto con sugerencias, y en Android
+  // solo aparecían las que coincidían con lo ya escrito: con una unidad puesta, no se veían las demás.
   const unidades = [...new Set(temasProg(T.prog).map(t => t.unidad || '').filter(Boolean))];
+  if(!T.uniNueva && T.unidad && !unidades.includes(T.unidad)) unidades.push(T.unidad);
   const filas = lista => T[lista].map((x, i) => `<div class="ed-palabra" data-lista="${lista}"><div class="cols">
       <input type="text" data-c="en" placeholder="En inglés" value="${esc(x.en)}" autocapitalize="off" spellcheck="false">
       <input type="text" data-c="es" placeholder="En español" value="${esc(x.es)}">
@@ -1692,14 +1849,18 @@ function pintarEditarTema(){
       ${ing ? `<div class="campo"><label for="eYt">Para buscar video</label><input type="text" id="eYt" value="${esc(T.yt)}" placeholder="Ej.: colors" autocapitalize="off"></div>` : '<div></div>'}</div>
     <div class="campo"><label for="eEs">Nombre del tema</label><input type="text" id="eEs" value="${esc(T.es)}" placeholder="${ing ? 'Ej.: Los colores' : 'Ej.: Suma de enteros'}"></div>
     <div class="campo"><label for="eEn">${ing ? 'Nombre en inglés (opcional)' : 'Detalle (opcional)'}</label><input type="text" id="eEn" value="${esc(T.en)}" placeholder="${ing ? 'Ej.: Colors' : 'Ej.: Libro p. 40 · destreza M.4.1.3'}" ${ing ? 'autocapitalize="off"' : ''}></div>
-    <div class="campo"><label for="eUni">Unidad o sección (opcional)</label><input type="text" id="eUni" value="${esc(T.unidad)}" list="eUniL" placeholder="Ej.: Sección 2" autocomplete="off">
-      <datalist id="eUniL">${unidades.map(u => `<option value="${esc(u)}">`).join('')}</datalist><span class="ayuda">Los temas con la misma unidad se agrupan en el mapa.</span></div>
+    <div class="campo"><label for="eUniSel">Unidad o sección (opcional)</label>
+      <select id="eUniSel"><option value="">— Sin unidad —</option>${unidades.map(u => `<option value="${esc(u)}" ${!T.uniNueva && T.unidad === u ? 'selected' : ''}>${esc(u)}</option>`).join('')}<option value="${UNI_NUEVA}" ${T.uniNueva ? 'selected' : ''}>＋ Nueva unidad…</option></select>
+      ${T.uniNueva ? `<input type="text" id="eUni" value="${esc(T.unidad)}" placeholder="Nombre de la unidad nueva. Ej.: Sección 5" autocomplete="off">` : ''}
+      <span class="ayuda">Toca la lista para ver tus unidades. Los temas con la misma unidad se agrupan en el mapa.</span></div>
     ${ing ? `<h3 class="sec-tit">Vocabulario</h3>${filas('vocab')}<button class="btn sm soft" data-act="eAgregar" data-lista="vocab">＋ Agregar palabra</button>
     <h3 class="sec-tit">Frases modelo</h3>${filas('frases') || '<div class="muted peq">Sin frases.</div>'}<button class="btn sm soft" data-act="eAgregar" data-lista="frases">＋ Agregar frase</button>
     <div class="peq muted">Si no sabes cómo se pronuncia, déjalo vacío y toca 🔊: el celular lo dice.</div>` : ''}
     ${T.id ? `<h3 class="sec-tit">Orden en la lista</h3><div class="fila2"><button class="btn ghost" data-act="eMover" data-d="-1" ${i<=0?'disabled':''}>↑ Subir</button><button class="btn ghost" data-act="eMover" data-d="1" ${i>=lista.length-1?'disabled':''}>↓ Bajar</button></div>
       <button class="btn danger full" data-act="eBorrar">Eliminar este tema</button>` : ''}`;
   cu.parentElement.scrollTop = scroll;
+  const su = $('#eUniSel', cu);
+  if(su) su.addEventListener('change', () => { leerTema(); pintarEditarTema(); const n = $('#eUni'); if(n) n.focus(); });
 }
 function reordenar(pid, lista){ lista.forEach((t, k) => { t.orden = k; }); }
 function guardarTema(){
@@ -1779,7 +1940,7 @@ function filasHorario(){
   for(const p of E.paralelos) for(const h of p.horario) s.add(h.hora);
   return [...s].sort((a, b) => minutos(a) - minutos(b));
 }
-const cursoEn = (dia, hora) => E.paralelos.find(p => p.horario.some(h => h.dia === dia && h.hora === hora)) || null;
+const cursoEn = (dia, hora) => E.paralelos.find(p => !p.oculto && p.horario.some(h => h.dia === dia && h.hora === hora)) || null;
 function abrirHorario(){ const d = abrirCapa('', {alCerrar:() => render()}); d.dataset.horario = '1'; pintarHorario(d); }
 function pintarHorario(d = hojaCon('horario')){
   if(!d) return;
@@ -1812,7 +1973,7 @@ function cambiarPeriodo(i, nueva){
   if(E.periodos.includes(nueva)){ toast('Ya hay un período a esa hora'); pintarHorario(); return; }
   E.periodos[i] = nueva;
   E.periodos.sort((a, b) => minutos(a) - minutos(b));
-  for(const p of E.paralelos) for(const h of p.horario) if(h.hora === vieja) h.hora = nueva;
+  for(const p of E.paralelos) for(const h of p.horario.concat(p.horarioAntes || [])) if(h.hora === vieja) h.hora = nueva;
   guardar(); pintarHorario(); toast('Hora cambiada');
 }
 function elegirCursoCelda(dia, hora){
@@ -1848,21 +2009,26 @@ function pintarAjustes(d = hojaCon('ajustes')){
   const nFotos = new Set(E.clases.flatMap(c => c.fotos || [])).size;
   const nDocs = E.ideas.reduce((s, i) => s + (i.docs || []).length, 0);
   const nSem = E.paralelos.reduce((s, p) => s + p.horario.length, 0);
-  const cursos = E.materias.map(m => {
+  // Asignaturas que da (con sus cursos) y, aparte, lo que ya no da (oculto)
+  const cursos = E.materias.filter(m => !materiaOculta(m)).map(m => {
     const cs = cursosDe(m.id);
-    return `<div class="horario-par"><div style="display:flex;align-items:center;gap:8px"><span style="font-size:1.3rem">${esc(m.icono)}</span><b style="flex:1">${esc(m.nombre)}</b><button class="btn sm soft" data-act="agregarCurso" data-m="${esc(m.id)}">＋ Curso</button></div>
+    return `<div class="horario-par"><div style="display:flex;align-items:center;gap:8px"><span style="font-size:1.3rem">${esc(m.icono)}</span><b style="flex:1;min-width:0">${esc(m.nombre)}</b><button class="btn sm soft" data-act="agregarCurso" data-m="${esc(m.id)}">＋ Curso</button>${cs.length ? `<button class="btn sm ghost" data-act="ocultarMateria" data-m="${esc(m.id)}">Ocultar</button>` : ''}</div>
       ${cs.map(p => { const usado = E.clases.some(c => c.par === p.id) || Object.keys(E.est[p.id] || {}).length;
-        return `<div class="curso-fila">${badge(p.id, 'sm')}<input type="text" value="${esc(p.nombre)}" data-nombre-par="${esc(p.id)}" aria-label="Nombre del curso"><button class="btn sm ghost" data-act="quitarCurso" data-par="${esc(p.id)}" ${usado ? 'disabled title="Tiene clases o avance anotado"' : ''}>Quitar</button></div>`; }).join('') || '<div class="peq muted">Sin cursos: no aparece en la barra de abajo.</div>'}</div>`;
+        return `<div class="curso-fila">${badge(p.id, 'sm')}<input type="text" value="${esc(p.nombre)}" data-nombre-par="${esc(p.id)}" aria-label="Nombre del curso">${cs.length > 1 ? `<button class="btn sm ghost" data-act="ocultarCurso" data-par="${esc(p.id)}">Ocultar</button>` : ''}${usado ? '' : `<button class="btn sm ghost" data-act="quitarCurso" data-par="${esc(p.id)}">Quitar</button>`}</div>`; }).join('') || '<div class="peq muted">Sin cursos: no aparece en la barra de abajo.</div>'}</div>`;
   }).join('');
+  const ocultos = cursosOcultos();
+  const ocultosHTML = ocultos.length ? `<div class="horario-par"><b>🙈 Ya no las doy (ocultas)</b>
+      ${ocultos.map(p => `<div class="oculta-fila">${badge(p.id, 'sm')}<span class="tx"><b>${esc(nombreLargo(p.id))}</b><span>${p.ocultoEn ? 'Oculta desde el ' + esc(fCorta(iso(new Date(p.ocultoEn)))) : 'Oculta'}</span></span><button class="btn sm soft" data-act="mostrarCurso" data-par="${esc(p.id)}">Mostrar</button></div>`).join('')}
+      <div class="peq muted">No salen en la barra, en Hoy, en el horario ni en el avance. Sus clases y su avance se conservan. Jarvis sabe que ya no las das.</div></div>` : '';
   const tri = E.trimestres.map((t, i) => `<div class="tri-fila"><b>${ORD(i + 1)}</b><input type="date" value="${esc(t.ini)}" data-tri="${i}" data-k="ini" aria-label="Inicio del ${ORD(i + 1)} trimestre"><span class="muted">al</span><input type="date" value="${esc(t.fin)}" data-tri="${i}" data-k="fin" aria-label="Fin del ${ORD(i + 1)} trimestre"></div>`).join('');
   const voces = VOZ.lista.map(v => `<option value="${esc(v.voiceURI)}" ${VOZ.elegida && VOZ.elegida.voiceURI===v.voiceURI?'selected':''}>${esc(v.name)} (${esc(v.lang)})</option>`).join('');
-  let antesV2 = false; try{ antesV2 = !!localStorage.getItem(CLAVE_ANTES_V2); }catch(e){}
+  let antesV2 = false, antesV5 = false; try{ antesV2 = !!localStorage.getItem(CLAVE_ANTES_V2); antesV5 = !!localStorage.getItem(CLAVE_ANTES_V5); }catch(e){}
   d.innerHTML = cabecera('Ajustes') + `<div class="hoja-cuerpo"><div class="hoja-in">
     <section class="card"><h3>🕒 Mi horario</h3><div class="peq muted">${nSem ? plural(nSem, 'período', 'períodos') + ' por semana.' : 'Todavía no tiene horas.'} Con el horario, la pantalla Hoy te dice qué clase toca y cuál falta anotar.</div>
       <button class="btn soft" data-act="horario">Ver y editar mi horario</button></section>
 
-    <section class="card"><h3>📚 Asignaturas y cursos</h3><div class="peq muted">Cambia el nombre de un curso (por ejemplo, el paralelo) o agrega otro. Solo se puede quitar un curso que todavía no tiene clases ni avance.</div>
-      ${cursos}<button class="btn sm ghost" data-act="agregarMateria">＋ Agregar otra asignatura</button></section>
+    <section class="card"><h3>📚 Asignaturas y cursos</h3><div class="peq muted">Cambia el nombre de un curso o agrega otro. Si ya no das una asignatura o un curso, tócale <b>Ocultar</b>: desaparece de la app sin borrar lo anotado, y puedes volver a mostrarlo cuando quieras.</div>
+      ${cursos}${ocultosHTML}<button class="btn sm ghost" data-act="agregarMateria">＋ Agregar otra asignatura</button></section>
 
     <section class="card"><h3>📅 Trimestres</h3><div class="peq muted">Con estas fechas la app te dice cuántas semanas quedan. Vienen las del régimen Costa 2026-2027.</div>${tri}</section>
 
@@ -1872,7 +2038,7 @@ function pintarAjustes(d = hojaCon('ajustes')){
       <button class="btn sm soft" data-act="hablar" data-t="Good morning, class! How are you today?">▶ Probar voz</button></section>` : ''}
 
     <section class="card"><h3>🤖 Jarvis</h3>
-      <div class="peq">${E.ultJarvis ? 'Último envío: ' + esc(cuandoTxt(E.ultJarvis)) + '.' : 'Todavía no le envías el diario.'} Al tocar el botón se abre el menú Compartir: elige Telegram y el chat de Jarvis. Va tu avance, las clases de las últimas dos semanas y las ideas nuevas con sus documentos.</div>
+      <div class="peq">${E.ultJarvis ? 'Último envío: ' + esc(cuandoTxt(E.ultJarvis)) + '.' : 'Todavía no le envías el diario.'} Al tocar el botón se abre el menú Compartir: elige Telegram y el chat de Jarvis. Va tu avance, tu horario, las clases de las últimas dos semanas, las ideas nuevas con sus documentos y lo que ya no das.</div>
       <button class="btn" data-act="enviarJarvis">📨 Enviar el diario a Jarvis</button>
       <div class="peq muted">Para guardar un documento que te llegó por WhatsApp: toca Compartir y elige «Diario». Si no aparece, abre el Diario desde su ícono con internet: el celular actualiza la app solo en uno o dos días.</div></section>
 
@@ -1890,6 +2056,8 @@ function pintarAjustes(d = hojaCon('ajustes')){
       <div class="peq muted">Úsalo si después de una mejora algo no responde. No borra tus datos.</div>
       ${antesV2 ? `<button class="btn ghost" data-act="bajarV1">Descargar los datos de la versión 1</button>
       <div class="peq muted">Es la copia intacta de lo que tenías antes de esta versión, por si algo hiciera falta.</div>` : ''}
+      ${antesV5 ? `<button class="btn ghost" data-act="bajarAntes5">Descargar los datos de antes del horario de diciembre</button>
+      <div class="peq muted">Copia intacta de cómo estaba todo antes de cargar el horario nuevo. Se puede restaurar como cualquier copia.</div>` : ''}
       <div class="campo" style="margin-top:8px"><label for="aBorrarTxt">Borrar clases, avance y fotos de todas las asignaturas (deja el horario, los temas y las ideas). Escribe BORRAR para confirmar:</label>
         <input type="text" id="aBorrarTxt" autocomplete="off" autocapitalize="characters"></div>
       <button class="btn danger" data-act="borrarTodo" id="aBorrar" disabled>Borrar clases y avance</button>
@@ -1931,7 +2099,9 @@ async function agregarCurso(mid){
   let pr = progs.find(p => norm(p.nombre).replace(/\s/g, '') === gnorm);
   if(!pr){ pr = {id:'g' + uid(), materia:mid, nombre:r.grado}; E.programas.push(pr); }
   const nombre = pr.nombre + ' ' + r.par.toUpperCase();
-  if(E.paralelos.some(p => p.prog === pr.id && norm(p.nombre) === norm(nombre))){ toast('Ese curso ya existe'); return; }
+  const existe = E.paralelos.find(p => p.prog === pr.id && norm(p.nombre) === norm(nombre));
+  if(existe && existe.oculto){ mostrarCurso(existe.id); return; }   // estaba oculto: vuelve con lo que tenía anotado
+  if(existe){ toast('Ese curso ya existe'); return; }
   const hermanos = cursosProg(pr.id);
   const color = hermanos.length ? colorLibre(COLORES, hermanos.map(p => p.color)) : m.color;
   const id = 'c' + uid();
@@ -1967,6 +2137,49 @@ async function quitarCurso(par){
   delete E.est[par];
   guardar(); pintarAjustes(); pintarNav();
   toast('Curso quitado');
+}
+
+// ---------- Ocultar lo que ya no da (versión 5) ----------
+// Ocultar no borra nada: guarda sus horas aparte (para devolverlas si se muestra otra vez) y deja una nota
+// en el registro de cambios, que va en el próximo envío a Jarvis.
+function ocultarCursos(ids){
+  const t = ahora(), nombres = [];
+  for(const id of ids){
+    const p = parPorId(id); if(!p || p.oculto) continue;
+    nombres.push(nombreLargo(p.id));
+    p.oculto = true; p.ocultoEn = t; p.horarioAntes = p.horario.slice(); p.horario = [];
+  }
+  if(nombres.length) nuevoCambio(E, 'oculto', `Ya no da: ${nombres.join(', ')}`, t);
+  return nombres;
+}
+const TXT_OCULTAR = 'de la barra de abajo, de Hoy, del horario y del avance que va a Jarvis. <b>No se borra nada</b> de lo anotado. En el próximo envío, Jarvis sabrá que ya no la das. Puedes volver a mostrarla en Ajustes cuando quieras.';
+async function ocultarMateria(mid){
+  const m = matPorId(mid), cs = cursosDe(mid); if(!m || !cs.length) return;
+  const ok = await confirmar(`¿Ya no das ${m.nombre}?`, `${cs.length > 1 ? `Se ocultan sus cursos (${cs.map(p => esc(p.nombre)).join(', ')})` : 'Se oculta'} ${TXT_OCULTAR}`, 'Sí, ocultar');
+  if(!ok) return;
+  const n = ocultarCursos(cs.map(p => p.id));
+  guardar(); pintarAjustes(); pintarNav();
+  toast(`${m.nombre} quedó oculta${n.length > 1 ? ' (' + n.length + ' cursos)' : ''}`);
+}
+async function ocultarCurso(par){
+  const p = parPorId(par); if(!p || p.oculto) return;
+  if(!(await confirmar(`¿Ya no das ${nombreLargo(par)}?`, `Se oculta ${TXT_OCULTAR}`, 'Sí, ocultar'))) return;
+  ocultarCursos([par]);
+  guardar(); pintarAjustes(); pintarNav();
+  toast(`${nombreLargo(par)} quedó oculto`);
+}
+function mostrarCurso(par){
+  const p = parPorId(par); if(!p || !p.oculto) return;
+  // Sus horas vuelven al horario solo donde el casillero sigue libre
+  const devueltas = [], ocupadas = [];
+  for(const h of p.horarioAntes || []){
+    if(cursoEn(h.dia, h.hora) || devueltas.some(x => x.dia === h.dia && x.hora === h.hora)) ocupadas.push(h); else devueltas.push({dia:h.dia, hora:h.hora});
+  }
+  p.oculto = false; delete p.ocultoEn; delete p.horarioAntes; p.horario = devueltas;
+  E.est[p.id] = E.est[p.id] || {};
+  nuevoCambio(E, 'visible', `Vuelve a dar: ${nombreLargo(p.id)}`);
+  guardar(); pintarAjustes(); pintarNav();
+  toast(`${nombreLargo(p.id)} se muestra otra vez` + (devueltas.length ? ` con ${plural(devueltas.length, 'hora', 'horas')} en el horario` : '. Ponle sus horas en Mi horario') + (ocupadas.length ? ` (${plural(ocupadas.length, 'hora ya estaba ocupada', 'horas ya estaban ocupadas')})` : ''));
 }
 
 // ---------- Copias ----------
@@ -2037,12 +2250,14 @@ async function restaurarDesde(file){
   render();
   toast('Copia restaurada');
 }
-async function bajarV1(){
-  let crudo = null; try{ crudo = localStorage.getItem(CLAVE_ANTES_V2); }catch(e){}
-  if(!crudo){ toast('No hay datos de la versión 1 en este celular'); return; }
-  let datos; try{ datos = JSON.parse(crudo); }catch(e){ toast('La copia de la versión 1 está dañada'); return; }
-  const r = await compartirArchivo(JSON.stringify({app:'diario-ingles', v:1, generado:new Date().toISOString(), datos, fotos:{}}), 'copia-diario-ingles-version-1.txt', 'Datos de la versión 1');
-  if(r === 'descargado') toast('Guardado en Descargas: copia-diario-ingles-version-1.txt');
+async function bajarV1(){ await bajarAntes(CLAVE_ANTES_V2, 'copia-diario-ingles-version-1.txt', 'Datos de la versión 1'); }
+// Descarga una de las copias intactas guardadas antes de una actualización (se puede restaurar como copia)
+async function bajarAntes(clave, nombre, titulo){
+  let crudo = null; try{ crudo = localStorage.getItem(clave); }catch(e){}
+  if(!crudo){ toast('No hay esa copia en este celular'); return; }
+  let datos; try{ datos = JSON.parse(crudo); }catch(e){ toast('Esa copia está dañada'); return; }
+  const r = await compartirArchivo(JSON.stringify({app:'diario-ingles', v:datos.v || 1, generado:new Date().toISOString(), datos, fotos:{}}), nombre, titulo);
+  if(r === 'descargado') toast('Guardado en Descargas: ' + nombre);
 }
 
 // ---------- Resumen para enviar ----------
@@ -2090,7 +2305,7 @@ function aplicarTema(){
 const ACT = {
   tab(b){ U.tab = b.dataset.tab; window.scrollTo(0, 0); render(); },
   mas(){
-    const extra = materiasActivas().slice(3);
+    const extra = navMaterias().extra;
     const d = abrirCapa(`<div class="dlg" role="dialog" aria-modal="true"><h3>Más asignaturas</h3>${extra.map(m => `<button class="mat-fila" data-r="${esc(m.id)}" style="--c:${m.color}"><span class="mat-ico">${esc(m.icono)}</span><span class="mat-tx"><b>${esc(m.nombre)}</b></span><span class="chev">›</span></button>`).join('')}
       <div class="fila"><button class="btn ghost" data-r="">Cerrar</button></div></div>`, {cls:'dlg-fondo'});
     d.addEventListener('click', e => {
@@ -2258,6 +2473,15 @@ const ACT = {
   agregarCurso(b){ agregarCurso(b.dataset.m); },
   agregarMateria(){ agregarMateria(); },
   quitarCurso(b){ quitarCurso(b.dataset.par); },
+  ocultarMateria(b){ ocultarMateria(b.dataset.m); },
+  ocultarCurso(b){ ocultarCurso(b.dataset.par); },
+  mostrarCurso(b){ mostrarCurso(b.dataset.par); },
+  avisoHorario(b){
+    if(E.aviso5){ E.aviso5.visto = true; guardar(); }
+    render();
+    if(b.dataset.v === 'ver') abrirHorario(); else if(b.dataset.v === 'ajustes') abrirAjustes();
+  },
+  bajarAntes5(){ bajarAntes(CLAVE_ANTES_V5, 'copia-diario-antes-del-horario-de-diciembre.txt', 'Datos de antes del horario de diciembre'); },
   aVel(b){ E.ajustes.vel = Number(b.dataset.v); guardar(); pintarAjustes(); hablar('Listen and repeat.'); },
   aTema(b){ E.ajustes.tema = b.dataset.v; guardar(); aplicarTema(); pintarAjustes(); },
   copia(b){ guardarCopia(b.dataset.fotos === '1'); },

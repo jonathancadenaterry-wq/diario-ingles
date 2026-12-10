@@ -135,6 +135,52 @@ const TEMARIOS = {
       ]],
     ],
   },
+  // Versión 5: horario de diciembre de 2026 (foto del horario de Jonathan).
+  // Corrección que pidió: el viernes a la 4.ª hora (09:45) es Estudios Sociales con 10.º, no Matemática.
+  // Se aplica una sola vez: reemplaza las horas de todos los cursos y oculta los que ya no tienen horas.
+  horarioDic2026: {
+    desde: '2026-12-10',
+    cursos: {
+      ing7A: {id:'A', materia:'ing', grado:'7', letra:'A'},
+      ing7B: {id:'B', materia:'ing', grado:'7', letra:'B'},
+      ing7C: {id:'C', materia:'ing', grado:'7', letra:'C'},
+      mat10A: {id:'M10A', materia:'mat', grado:'10', letra:'A'},
+      eca9A: {id:'E9A', materia:'eca', grado:'9', letra:'A'},
+      soc9A: {id:'S9A', materia:'soc', grado:'9', letra:'A'},
+      soc10A: {id:'S10A', materia:'soc', grado:'10', letra:'A'},
+      lec9A: {id:'L9A', materia:'lec', grado:'9', letra:'A'},
+    },
+    // [día (1 = lunes … 5 = viernes), hora de inicio, curso]
+    celdas: [
+      [1,'07:45','soc10A'], [1,'08:30','ing7B'], [1,'10:30','mat10A'], [1,'11:15','mat10A'],
+      [2,'07:00','ing7C'], [2,'07:45','ing7A'], [2,'10:30','mat10A'], [2,'11:15','eca9A'],
+      [3,'07:00','mat10A'], [3,'08:30','lec9A'], [3,'09:45','soc9A'], [3,'10:30','soc10A'], [3,'11:15','soc10A'],
+      [4,'07:00','mat10A'], [4,'07:45','mat10A'], [4,'08:30','soc9A'], [4,'10:30','soc9A'], [4,'11:15','eca9A'],
+      [5,'07:00','ing7B'], [5,'07:45','ing7C'], [5,'08:30','ing7A'], [5,'09:45','soc10A'], [5,'11:15','soc9A'],
+    ],
+  },
+  // Animación a la lectura 9.º (asignatura nueva de diciembre de 2026). Se crea solo si no existe ya en la app.
+  // Temas: el plan de 12 semanas del documento «Plan de Animación a la lectura — 9.º EGB — Trimestre».
+  lectura: {
+    materia: {id:'lec', nombre:'Animación a la lectura', corto:'Lectura', icono:'📖', ico:'libro',
+      hicimos:['Gancho','Lectura en voz alta','Lectura en parejas','Lectura silenciosa','Conversación','Escritura creativa','Dibujo o cartel','Dramatización','Juego','Votación']},
+    temas: [
+      ['Plan del trimestre', [
+        ['📚','¿Qué nos gusta leer?','Microcuentos de humor con final sorpresa'],
+        ['😂','Humor','«La célebre rana saltadora del condado de Calaveras», Mark Twain'],
+        ['🚀','Ciencia ficción','«El nuevo acelerador», H. G. Wells'],
+        ['🐇','Cuentos de astucia','Tío Tigre y Tío Conejo · cartel de «Se busca»'],
+        ['🎒','Historias reales de supervivencia','Los cuatro niños en la selva de Colombia (2023)'],
+        ['🎤','Amorfinos','Duelo de amorfinos en parejas'],
+        ['🏅','Deporte y superación','Jefferson Pérez · carta a su yo del futuro'],
+        ['👑','Presión de grupo','«El traje nuevo del emperador», Andersen'],
+        ['🤝','Amistad','«El amigo fiel», Oscar Wilde'],
+        ['📱','Redes sociales','«Mil me gusta», cuento escrito para la clase'],
+        ['💬','Del cuento al cómic','Historieta de 6 viñetas en grupos'],
+        ['🎉','Festival de lectura','Leen en voz alta los textos que escribieron'],
+      ]],
+    ],
+  },
   hicimosGenerico: ['Explicación','Lectura','Ejercicios','Trabajo en grupo','Ficha','Juego','Exposición','Evaluación','Repaso'],
   como: [['bien','😊','Entendieron'],['medio','😐','A medias'],['repasar','😟','Hay que repasar']],
   coloresMateria: ['#0E7C66','#C2410C','#7B3FB0','#B4235A','#1F6FB2','#8A5A00','#2F7D32'],
