@@ -4,9 +4,10 @@
    Versión 3: también recibe los archivos que se comparten desde otras apps (Compartir → Diario),
    los deja en el cajón «entrada» de la base del Diario y abre la app para que elija en qué idea guardarlos.
    Versión 4: las imágenes de las ideas van a Jarvis como PDF con su nombre (cambia solo app.js).
-   Versión 5: horario de diciembre, Animación a la lectura, lista de unidades y ocultar asignaturas (app.js y temarios.js). */
-const VERSION = 'di-v5';
-const ARCHIVOS = ['./', './index.html', './contenido.js?v=3', './temarios.js?v=4', './app.js?v=5', './manifest.webmanifest', './icono-192.png', './icono-512.png'];
+   Versión 5: horario de diciembre, Animación a la lectura, lista de unidades y ocultar asignaturas (app.js y temarios.js).
+   Versión 6: Anotar clase más corto y sin deberes ni resumen por WhatsApp (app.js e index.html). */
+const VERSION = 'di-v6';
+const ARCHIVOS = ['./', './index.html', './contenido.js?v=3', './temarios.js?v=4', './app.js?v=6', './manifest.webmanifest', './icono-192.png', './icono-512.png'];
 // La misma base que usa app.js: si cambia la versión, hay que cambiarla en los dos archivos
 const BD_NOMBRE = 'diario_ingles_fotos', BD_VERSION = 2;
 

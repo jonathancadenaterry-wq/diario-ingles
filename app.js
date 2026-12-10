@@ -7,8 +7,10 @@
    y la recepción de archivos compartidos desde otras apps. No cambia nada de lo ya anotado.
    La versión 5 trae el horario de diciembre de 2026, la asignatura Animación a la lectura, la lista desplegable
    de unidades y la opción de ocultar las asignaturas o cursos que ya no da (lo anotado nunca se borra).
-   Antes de cambiar el horario se guarda aparte una copia intacta de los datos. */
-const VERSION_APP = 5;
+   Antes de cambiar el horario se guarda aparte una copia intacta de los datos.
+   La versión 6 simplifica: Anotar clase pide solo lo que Jarvis usa; sin deberes ni resumen por WhatsApp.
+   Los datos viejos (¿Qué hicimos?, Qué funcionó, deberes) se conservan y siguen yendo a Jarvis. */
+const VERSION_APP = 6;
 const CLAVE = 'diario_ingles_v1';               // la misma clave de la versión 1: así no se pierde nada
 const CLAVE_ANTES_V2 = 'diario_ingles_antes_de_v2';
 const CLAVE_ANTES_V5 = 'diario_ingles_antes_de_v5';
@@ -58,12 +60,12 @@ const NAVI = {
 const navIco = k => NAVI[k] || NAVI.libro;
 // Ejemplos para los campos del formulario, según la asignatura
 const PH = {
-  ing:{resumen:'Ej.: Vimos el video de los colores, practicamos 6 colores y los copiaron con dibujo.', deber:'Ej.: Dibujar y escribir 5 colores'},
-  mat:{resumen:'Ej.: Suma de enteros con la recta; hicieron 10 ejercicios y 3 pasaron a la pizarra.', deber:'Ej.: Ficha, ejercicios 1 al 6'},
-  eca:{resumen:'Ej.: Leímos sobre la caricatura y empezaron el dibujo en la cuadrícula; falta pintar.', deber:'Ej.: Terminar de pintar el dibujo'},
-  soc:{resumen:'Ej.: Abrimos con la pregunta de Beringia, hicimos el juicio de las teorías y llenaron el boleto de salida.', deber:'Ej.: Preguntar a un familiar qué recuerda de 1995'},
-  lec:{resumen:'Ej.: Conté el inicio de Tío Conejo de memoria, lo leyeron en parejas con voces y conversamos.', deber:'Ej.: Preguntar en casa otro cuento de Tío Conejo'},
-  otro:{resumen:'Ej.: Qué se explicó, qué hicieron y cómo respondieron.', deber:'Ej.: Ejercicios de la página 20'},
+  ing:{resumen:'Ej.: Vimos el video de los colores y practicamos 6; llegamos hasta copiarlos con dibujo. Les gustó cantar.', proximo:'Ej.: Repasar los colores y revisar el dibujo'},
+  mat:{resumen:'Ej.: Suma de enteros con la recta; hicieron 10 ejercicios y llegamos al ejercicio 6 de la ficha.', proximo:'Ej.: Terminar la ficha y revisar el deber'},
+  eca:{resumen:'Ej.: Leímos sobre la caricatura y empezaron el dibujo en la cuadrícula; falta pintar.', proximo:'Ej.: Terminar de pintar el dibujo'},
+  soc:{resumen:'Ej.: Abrimos con la pregunta de Beringia e hicimos el juicio de las teorías; faltó el boleto de salida.', proximo:'Ej.: Hacer el boleto de salida'},
+  lec:{resumen:'Ej.: Conté el inicio de Tío Conejo de memoria y lo leyeron en parejas; faltó el cartel.', proximo:'Ej.: Terminar el cartel de «Se busca»'},
+  otro:{resumen:'Ej.: Qué se explicó, qué hicieron y hasta dónde llegaron.', proximo:'Ej.: Terminar la actividad y revisar el deber'},
 };
 
 // ---------- Fechas ----------
@@ -281,10 +283,6 @@ function temaActual(par){
 }
 function siguienteTema(par){ const p = parPorId(par); return p ? temasProg(p.prog).find(t => !estDe(par, t.id)) || null : null; }
 function temaSugerido(par){ const t = temaActual(par) || siguienteTema(par); return t ? t.id : ''; }
-function deberPendiente(par, excepto){
-  const c = clasesDe(par).find(x => x.deber && x.id !== excepto);
-  return c && !c.deberRev ? c : null;
-}
 function clasesConTema(par, tema){ return E.clases.filter(c => c.par === par && c.temaId === tema && c.tipo === 'clase').length; }
 function listos(par){ const p = parPorId(par); return p ? temasProg(p.prog).filter(t => estDe(par, t.id) === 'listo').length : 0; }
 function totalTemas(par){ const p = parPorId(par); return p ? temasProg(p.prog).length : 0; }
@@ -678,27 +676,28 @@ function vHoy(){
       <div class="fila"><button class="btn sm soft" data-act="horario">Llenar mi horario</button></div></div>`;
   }
   if(hh.length){
-    h += `<section class="card"><h3>Hoy te toca</h3><div class="hoy-lista">${hh.map(x => filaHoy(x)).join('')}</div>
+    h += `<section class="card"><h3>Hoy te toca</h3><div class="hoy-lista">${(() => { const vistas = new Set(); return hh.map(x => filaHoy(x, false, vistas)).join(''); })()}</div>
       <div class="peq muted">Al terminar cada clase, tócala para anotar qué diste.</div></section>`;
   } else if(algun){
     const pd = proximoDiaConClases();
     h += `<section class="card"><h3>Hoy no tienes clases en el horario</h3>${pd ? `<div class="peq muted">${pd.k === 1 ? 'Mañana' : 'El ' + DIAS[pd.dia]} te toca:</div>
       <div class="hoy-lista">${bloquesDelDia(pd.dia).map(x => filaHoy(x, true)).join('')}</div>` : ''}</section>`;
   }
-  h += pendientesHTML();
   h += jarvisHTML();
   h += ideasHoyHTML();
   h += `<h3 class="sec-tit">Por asignatura</h3>`;
   for(const m of materiasActivas()) h += filaMateria(m);
-  h += `<button class="btn ghost full" data-act="resumen" data-m="">📤 Enviar resumen de todas las asignaturas</button>`;
   return h;
 }
-function filaHoy(x, futuro){
+function filaHoy(x, futuro, vistas){
   const p = parPorId(x.par); if(!p) return '';
   const m = matDePar(x.par);
   const hecha = !futuro && registroDeBloque(x);
   const act = temaActual(x.par), sig = siguienteTema(x.par);
   const tema = act ? 'Va en: ' + act.es : sig ? 'Próximo tema: ' + sig.es : 'Terminó la lista de temas';
+  // Lo que anotó en «Para la próxima clase»: solo en la primera hora de ese curso que falta anotar
+  let np = '';
+  if(!hecha && !(vistas && vistas.has(x.par))){ np = notaProxima(x.par); if(vistas) vistas.add(x.par); }
   let tag = '';
   if(!futuro){
     if(hecha) tag = '<span class="tag ok">✓ Anotada</span>';
@@ -710,22 +709,8 @@ function filaHoy(x, futuro){
   const accion = futuro ? `data-act="tab" data-tab="${m ? esc(m.id) : 'hoy'}"` : hecha ? `data-act="editarClase" data-id="${hecha.id}"` : `data-act="anotar" data-par="${esc(p.id)}" data-hora="${esc(x.hora)}"`;
   return `<button class="hoy-fila" ${accion}>
     <span class="hora num">${horas}</span>
-    <span class="hoy-tx"><span class="hoy-cab">${m ? `<span>${esc(m.icono)} ${esc(m.corto)}</span>` : ''}${badge(p.id)}</span><span class="hoy-tema">${esc(tema)}</span></span>
+    <span class="hoy-tx"><span class="hoy-cab">${m ? `<span>${esc(m.icono)} ${esc(m.corto)}</span>` : ''}${badge(p.id)}</span><span class="hoy-tema">${esc(tema)}</span>${np ? `<span class="hoy-nota">📌 ${esc(np)}</span>` : ''}</span>
     ${tag}</button>`;
-}
-function pendientesHTML(){
-  const hoyPars = horarioHoy().map(x => x.par);
-  const items = [];
-  for(const p of E.paralelos.filter(x => !x.oculto)){
-    const np = notaProxima(p.id);
-    if(np && hoyPars.includes(p.id)) items.push([0, `<div class="pend info">${badge(p.id, 'largo')}<span><b>Para hoy:</b> ${esc(np)}</span></div>`]);
-    const d = deberPendiente(p.id);
-    if(d) items.push([hoyPars.includes(p.id) ? 1 : 2, `<button class="pend" data-act="revisarDeber" data-id="${d.id}">${badge(p.id, 'largo')}<span><b>Deber por revisar:</b> ${esc(d.deber)} <span class="muted">(${esc(fCorta(d.fecha))})</span></span><span class="pend-ok">✓</span></button>`]);
-  }
-  if(!items.length) return '';
-  items.sort((a, b) => a[0] - b[0]);
-  return `<section class="card"><h3>Pendientes</h3><div class="pend-lista">${items.slice(0, 8).map(x => x[1]).join('')}</div>
-    ${items.some(x => x[0]) ? '<div class="peq muted">Toca un deber cuando ya lo revisaste.</div>' : ''}</section>`;
 }
 // Aviso de lo que Jarvis todavía no tiene (clases anotadas o ideas nuevas desde el último envío)
 function jarvisHTML(){
@@ -798,14 +783,13 @@ function vCursos(m, cs){
     }
   }
   for(const p of cs) h += tarjetaPar(p);
-  h += `<button class="btn ghost full" data-act="resumen" data-m="${esc(m.id)}">📤 Enviar resumen de ${esc(m.corto)}</button>`;
   return h;
 }
 function tarjetaPar(p){
   const ult = ultimoRegistro(p.id), ultC = ultimaClase(p.id);
   const act = temaActual(p.id), sig = siguienteTema(p.id);
   const tot = totalTemas(p.id), ls = listos(p.id), nCl = E.clases.filter(c => c.par === p.id && c.tipo === 'clase').length;
-  const pend = deberPendiente(p.id), rep = paraRepasar(p.id);
+  const rep = paraRepasar(p.id);
   const sinNada = !nCl && !ls && !act;
   let tema;
   if(act) tema = `<div class="par-tema"><span class="ico">${esc(act.icono)}</span><div><b>${esc(act.es)}</b><span>En curso · ${plural(clasesConTema(p.id, act.id), 'clase', 'clases')}</span></div></div>`;
@@ -817,7 +801,6 @@ function tarjetaPar(p){
     <div class="par-body">${tema}
       ${sinNada && tot ? `<button class="btn sm soft" data-act="voyAqui" data-prog="${esc(p.prog)}" data-par="${esc(p.id)}">📍 ¿En qué tema vas? Márcalo en un toque</button>` : ''}
       ${notaProxima(p.id) ? `<div class="nota"><b>Para la próxima:</b> ${esc(notaProxima(p.id))}</div>` : ''}
-      ${pend ? `<button class="nota deber" data-act="revisarDeber" data-id="${pend.id}"><b>Deber por revisar:</b> ${esc(pend.deber)} <span class="muted">(${esc(fCorta(pend.fecha))})</span></button>` : ''}
       ${rep.length ? `<div class="nota repasar"><b>🔁 Para repasar:</b> ${rep.map(t => esc(t.es)).join(', ')}</div>` : ''}
       <div class="barra"><i style="width:${tot ? Math.round(ls/tot*100) : 0}%;background:${p.color}"></i></div>
       <div class="par-pie"><span>${ls} de ${tot} temas terminados${tot - ls > 0 ? ' · faltan ' + (tot - ls) : ''}</span><span>${plural(nCl, 'clase', 'clases')}</span></div>
@@ -968,11 +951,11 @@ function pintarTema(d){
     <section class="card" style="gap:0"><h3 style="margin-bottom:6px">Vocabulario (${t.vocab.length})</h3>${t.vocab.length ? t.vocab.map(p => palabraHTML(p)).join('') : '<div class="muted peq">Sin palabras. Toca ✎ para agregar.</div>'}</section>
     ${t.frases.length ? `<section class="card" style="gap:0"><h3 style="margin-bottom:6px">Frases modelo</h3>${t.frases.map(p => palabraHTML(p)).join('')}</section>` : ''}`;
   }
-  h += `<section class="card"><h3>${ing ? 'Mi video' : 'Mi material (enlace)'}</h3>
+  if(ing || t.video) h += `<section class="card"><h3>${ing ? 'Mi video' : 'Mi material (enlace)'}</h3>
       ${t.video ? `<a class="btn soft" href="${esc(t.video)}" target="_blank" rel="noopener">▶ Abrir ${ing ? 'mi video' : 'el enlace'}</a>` : ''}
       <div class="campo"><input type="url" id="tVideo" placeholder="${ing ? 'Pega aquí el enlace del video que usas' : 'Video, documento o PDF que usas (opcional)'}" value="${esc(t.video)}"></div>
-      <button class="btn sm ghost" data-act="guardarVideo" data-id="${t.id}">Guardar enlace</button></section>
-    <section class="card"><h3>Mis notas del tema</h3>
+      <button class="btn sm ghost" data-act="guardarVideo" data-id="${t.id}">Guardar enlace</button></section>`;
+  h += `<section class="card"><h3>Mis notas del tema</h3>
       <div class="campo con-mic"><textarea id="tNotas" placeholder="Qué funcionó, qué costó, ideas para la próxima vez…">${esc(t.notas)}</textarea>${micBtn('tNotas')}</div>
       <div class="peq muted">Se guarda solo.</div></section>
     <section class="card"><h3>Clases donde lo diste</h3>
@@ -1085,13 +1068,13 @@ function abrirForm(id, parPre, mid, horaPre){
   if(c){
     F = {id:c.id, pars:[c.par], fecha:c.fecha, tipo:c.tipo, motivo:c.motivo || '', temaId:c.temaId || '', terminado:estDe(c.par, c.temaId) === 'listo',
       hora:c.hora || '', hicimos:(c.hicimos || []).slice(), como:c.como || '', resumen:c.resumen || '', funciono:c.funciono || '', deber:c.deber || '', proximo:c.proximo || '', fotos:(c.fotos || []).slice(),
-      nuevas:[], quitadas:[], cerrar:{}, revisar:{}, temaManual:true, pedir:false};
+      nuevas:[], quitadas:[], cerrar:{}, temaManual:true, pedir:false};
   } else {
     const bm = parPre ? null : bloqueDelMomento(mid);
     let p = parPre || (bm && bm.par), hora = parPre ? horaPre || '' : bm ? bm.hora : '';
     if(!p && mid){ const cs = cursosDe(mid); if(cs.length === 1) p = cs[0].id; }
     F = {id:null, pars:p ? [p] : [], horaPar:p || '', hora, fecha:hoyISO(), tipo:'clase', motivo:'', temaId:p ? temaSugerido(p) : '', terminado:false,
-      hicimos:[], como:'', resumen:'', funciono:'', deber:'', proximo:'', fotos:[], nuevas:[], quitadas:[], cerrar:{}, revisar:{}, temaManual:false, pedir:false};
+      hicimos:[], como:'', resumen:'', funciono:'', deber:'', proximo:'', fotos:[], nuevas:[], quitadas:[], cerrar:{}, temaManual:false, pedir:false};
   }
   const d = abrirCapa('', {alCerrar:() => {
     if(F && !F.guardado && F.nuevas.length) limpiarFotos(F.nuevas);
@@ -1129,11 +1112,13 @@ function pintarForm(){
   const editando = !!F.id;
   const p0 = F.pars[0], cur0 = p0 ? parPorId(p0) : null, m0 = p0 ? matDePar(p0) : null;
   const ph = PH[m0 ? m0.id : ''] || PH.otro;
-  let h = `<div class="campo"><span class="lbl">${editando ? 'Curso' : 'Curso · si diste lo mismo en otro paralelo, elígelo también'}</span><div class="grupo-cursos">` +
-    materiasActivas().map(m => `<div class="gc-fila"><span class="gc-m">${esc(m.icono)} ${esc(m.corto)}</span><div class="chips">${cursosDe(m.id).map(p =>
+  const todas = materiasActivas(), conSel = new Set(F.pars.map(id => (matDePar(id) || {}).id));
+  const filas = F.verTodos || !F.pars.length ? todas : todas.filter(m => conSel.has(m.id));
+  let h = `<div class="campo"><span class="lbl">${editando ? 'Curso' : filas.some(m => cursosDe(m.id).length > 1) ? 'Curso · si diste lo mismo en otro paralelo, tócalo también' : 'Curso'}</span><div class="grupo-cursos">` +
+    filas.map(m => `<div class="gc-fila"><span class="gc-m">${esc(m.icono)} ${esc(m.corto)}</span><div class="chips">${cursosDe(m.id).map(p =>
       `<button class="chip par-chip ${F.pars.includes(p.id)?'on':''}" data-act="fPar" data-par="${esc(p.id)}"><span class="pt" style="background:${p.color}"></span>${esc(p.nombre)}</button>`).join('')}</div></div>`).join('') +
     // Al editar una clase vieja de un curso que ya no da, ese curso aparece aparte
-    F.pars.map(parPorId).filter(p => p && p.oculto).map(p => `<div class="gc-fila"><span class="gc-m">🙈 Ya no la doy</span><div class="chips"><button class="chip par-chip on" data-act="fPar" data-par="${esc(p.id)}"><span class="pt" style="background:${p.color}"></span>${esc(nombreLargo(p.id))}</button></div></div>`).join('') + `</div></div>
+    F.pars.map(parPorId).filter(p => p && p.oculto).map(p => `<div class="gc-fila"><span class="gc-m">🙈 Ya no la doy</span><div class="chips"><button class="chip par-chip on" data-act="fPar" data-par="${esc(p.id)}"><span class="pt" style="background:${p.color}"></span>${esc(nombreLargo(p.id))}</button></div></div>`).join('') + `</div>${filas.length < todas.length ? '<button class="link" data-act="fVerTodos" style="align-self:flex-start">Otro curso…</button>' : ''}</div>
     <div class="campo"><label for="fFecha">Fecha</label><input type="date" id="fFecha" value="${esc(F.fecha)}" max="${hoyISO()}"><span class="fecha-dia" id="fDia">${F.fecha ? esc(fLarga(F.fecha)) : ''}</span></div>
     <div class="seg"><button class="${F.tipo==='clase'?'on':''}" data-act="fTipo" data-v="clase">Hubo clase</button><button class="${F.tipo==='sin'?'on':''}" data-act="fTipo" data-v="sin">No hubo clase</button></div>`;
 
@@ -1151,19 +1136,16 @@ function pintarForm(){
       for(const par of F.pars){ const a = temaActual(par); if(a && a.id !== F.temaId) otros.push([par, a]); }
       if(otros.length) h += otros.map(([par, a]) => `<label class="check"><input type="checkbox" data-act="fCerrar" data-k="${esc(par)}|${a.id}" ${F.cerrar[par + '|' + a.id] ? 'checked' : ''}><span>En <b>${esc(nombreLargo(par))}</b> sigue «en curso»: ${esc(a.icono)} ${esc(a.es)}. <b>Darlo por terminado</b></span></label>`).join('');
     }
-    const lista = (m0 && m0.hicimos) || T2.hicimosGenerico;
-    h += `<div class="campo"><span class="lbl">¿Qué hicimos?</span><div class="chips">${lista.concat(F.hicimos.filter(x => !lista.includes(x))).map(x => `<button class="chip ${F.hicimos.includes(x)?'on':''}" data-act="fHice" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div></div>
-      <div class="campo"><span class="lbl">¿Cómo les fue? (opcional)</span><div class="chips">${T2.como.map(([v, e, n]) => `<button class="chip ${F.como===v?'on':''}" data-act="fComo" data-v="${v}">${e} ${esc(n)}</button>`).join('')}</div></div>
-      <div class="campo con-mic"><label for="fResumen">Resumen de la clase</label><textarea id="fResumen" placeholder="${esc(ph.resumen)}">${esc(F.resumen)}</textarea>${micBtn('fResumen', 32)}</div>
-      <div class="campo con-mic"><label for="fFunciono">✨ Qué funcionó bien (opcional)</label><input type="text" id="fFunciono" value="${esc(F.funciono)}" placeholder="Ej.: El juego de las tarjetas los enganchó">${micBtn('fFunciono', 32)}</div>`;
-    // Deber anterior por revisar
-    for(const par of F.pars){
-      const dp = deberPendiente(par, F.id);
-      if(dp) h += `<label class="check warn"><input type="checkbox" data-act="fRevisar" data-id="${dp.id}" ${F.revisar[dp.id]?'checked':''}><span><b>${esc(nombreLargo(par))}</b> tenía deber del ${esc(fCorta(dp.fecha))}: «${esc(dp.deber)}». <b>Ya lo revisé</b></span></label>`;
-    }
-    h += `<div class="campo con-mic"><label for="fDeber">Deber que envié (opcional)</label><input type="text" id="fDeber" value="${esc(F.deber)}" placeholder="${esc(ph.deber)}">${micBtn('fDeber', 32)}</div>`;
+    // Versión 6: el formulario deja solo lo que Jarvis necesita: tema, si se terminó, cómo les fue,
+    // qué hicieron y hasta dónde llegaron, y lo de la próxima clase. «¿Qué hicimos?», «Qué funcionó» y los
+    // deberes ya no se piden; si una clase vieja los tiene, se ven y se pueden corregir al editarla.
+    h += `<div class="campo"><span class="lbl">¿Cómo les fue? (opcional)</span><div class="chips">${T2.como.map(([v, e, n]) => `<button class="chip ${F.como===v?'on':''}" data-act="fComo" data-v="${v}">${e} ${esc(n)}</button>`).join('')}</div></div>
+      <div class="campo con-mic"><label for="fResumen">¿Qué hicieron y hasta dónde llegaron? (opcional)</label><textarea id="fResumen" placeholder="${esc(ph.resumen)}">${esc(F.resumen)}</textarea>${micBtn('fResumen', 32)}</div>`;
+    if(editando && F.hicimos.length) h += `<div class="campo"><span class="lbl">Anotado antes en «¿Qué hicimos?»</span><div class="mini-chips">${F.hicimos.map(x => `<span>${esc(x)}</span>`).join('')}</div></div>`;
+    if(editando && F.funciono) h += `<div class="campo con-mic"><label for="fFunciono">Qué funcionó bien (anotado antes)</label><input type="text" id="fFunciono" value="${esc(F.funciono)}">${micBtn('fFunciono', 32)}</div>`;
+    if(editando && F.deber) h += `<div class="campo con-mic"><label for="fDeber">Deber (anotado antes)</label><input type="text" id="fDeber" value="${esc(F.deber)}">${micBtn('fDeber', 32)}</div>`;
   }
-  h += `<div class="campo con-mic"><label for="fProximo">Para la próxima clase (opcional)</label><input type="text" id="fProximo" value="${esc(F.proximo)}" placeholder="Ej.: Terminar la actividad y revisar el deber">${micBtn('fProximo', 32)}</div>`;
+  h += `<div class="campo con-mic"><label for="fProximo">Para la próxima clase (opcional)</label><input type="text" id="fProximo" value="${esc(F.proximo)}" placeholder="${esc(ph.proximo)}">${micBtn('fProximo', 32)}</div>`;
   if(!editando && F.tipo === 'clase' && F.temaId)
     h += `<label class="check"><input type="checkbox" id="fPedir" ${F.pedir ? 'checked' : ''}><span><b>💡 Pedirle material a Jarvis</b> para seguir con este tema<br><span class="muted peq">Se crea una idea «Por enviar» con lo que anotaste. Se la mandas con el próximo envío.</span></span></label>`;
   h += `<div class="campo"><span class="lbl">Fotos del pizarrón o del trabajo (opcional)</span><div class="fotos">` +
@@ -1210,7 +1192,6 @@ async function guardarClase(){
     }
   }
   for(const k of Object.keys(F.cerrar)) if(F.cerrar[k]){ const [par, tid] = k.split('|'); E.est[par] = E.est[par] || {}; E.est[par][tid] = 'listo'; }
-  for(const id of Object.keys(F.revisar)) if(F.revisar[id]){ const c = E.clases.find(x => x.id === id); if(c) c.deberRev = true; }
   // «Pedirle material a Jarvis»: queda una idea por enviar con lo que se anotó en la clase
   let conIdea = false;
   if(!F.id && F.pedir && F.tipo === 'clase' && F.temaId){
@@ -1626,7 +1607,7 @@ function avanceCursoTxt(p){
   const temas = temasProg(p.prog);
   const term = temas.filter(x => estDe(p.id, x.id) === 'listo'), curso = temas.filter(x => estDe(p.id, x.id) === 'curso');
   const faltan = temas.filter(x => !estDe(p.id, x.id));
-  const rep = paraRepasar(p.id), dp = deberPendiente(p.id), np = notaProxima(p.id), pc = proximaClaseCurso(p.id);
+  const rep = paraRepasar(p.id), np = notaProxima(p.id), pc = proximaClaseCurso(p.id);
   const hace28 = iso(new Date(Date.now() - 28 * 86400000));
   const nRec = E.clases.filter(c => c.par === p.id && c.tipo === 'clase' && c.fecha >= hace28).length;
   let t = `\n${nombreLargo(p.id)}\n`;
@@ -1634,7 +1615,6 @@ function avanceCursoTxt(p){
   if(curso.length) t += `- En curso: ${curso.map(x => x.es).join(', ')}\n`;
   if(faltan.length) t += `- Siguen en la lista: ${faltan.slice(0, 5).map(x => x.es).join(' · ')}${faltan.length > 5 ? ' (y ' + (faltan.length - 5) + ' más)' : ''}\n`;
   if(rep.length) t += `- Para repasar: ${rep.map(x => x.es).join(', ')}\n`;
-  if(dp) t += `- Deber sin revisar: «${dp.deber}» (del ${fCorta(dp.fecha)})\n`;
   if(np) t += `- Para la próxima clase: ${np}\n`;
   if(pc) t += `- Próxima clase en el horario: ${pc}\n`;
   t += `- Clases anotadas en las últimas 4 semanas: ${nRec}\n`;
@@ -2260,39 +2240,6 @@ async function bajarAntes(clave, nombre, titulo){
   if(r === 'descargado') toast('Guardado en Descargas: ' + nombre);
 }
 
-// ---------- Resumen para enviar ----------
-function resumenCurso(p){
-  const cl = clasesDe(p.id), nCl = cl.filter(c => c.tipo === 'clase').length, nSin = cl.length - nCl;
-  const temas = temasProg(p.prog);
-  const term = temas.filter(x => estDe(p.id, x.id) === 'listo').map(x => x.es);
-  const curso = temas.filter(x => estDe(p.id, x.id) === 'curso').map(x => x.es);
-  const sig = siguienteTema(p.id), ult = ultimaClase(p.id), rep = paraRepasar(p.id);
-  let t = `\n*${p.nombre}* (${plural(nCl, 'clase', 'clases')}${nSin ? ', ' + nSin + ' sin clase' : ''})\n`;
-  t += `✅ Terminados: ${!term.length ? 'ninguno todavía' : term.length > 8 ? term.length + ' de ' + temas.length + ' temas (el último: ' + term[term.length - 1] + ')' : term.join(', ')}\n`;
-  if(curso.length) t += `▶️ En curso: ${curso.join(', ')}\n`;
-  if(sig) t += `⏭️ Sigue: ${sig.es}\n`;
-  if(rep.length) t += `🔁 Para repasar: ${rep.map(x => x.es).join(', ')}\n`;
-  if(ult){
-    const tm = ult.temaId ? temaPorId(ult.temaId) : null;
-    t += `📝 Última clase (${fCorta(ult.fecha)}): ${tm ? tm.es : 'sin tema'}${ult.resumen ? ' — ' + ult.resumen.replace(/[.\s]+$/, '') : ''}${ult.deber ? '. Deber: ' + ult.deber : ''}\n`;
-  }
-  return t;
-}
-function textoResumen(mid){
-  const ms = mid ? [matPorId(mid)].filter(Boolean) : materiasActivas();
-  let t = `📘 Avance al ${fLarga(hoyISO())}\n`;
-  for(const m of ms){
-    t += `\n${m.icono} *${m.nombre.toUpperCase()}*`;
-    for(const p of cursosDe(m.id)) t += resumenCurso(p);
-  }
-  return t.trim();
-}
-async function compartirTexto(t){
-  try{ if(navigator.share){ await navigator.share({text:t}); return; } }catch(e){ if(e && e.name === 'AbortError') return; }
-  try{ await navigator.clipboard.writeText(t); toast('Resumen copiado. Pégalo en WhatsApp o Telegram.'); }
-  catch(e){ toast('No se pudo compartir en este navegador'); }
-}
-
 // ---------- Tema visual ----------
 function aplicarTema(){
   const v = E.ajustes.tema;
@@ -2331,12 +2278,6 @@ const ACT = {
     guardar(); render();
     toast(`${nombreLargo(par)} · ${temaPorId(tema).es}: ${textoEst(n)}`);
   },
-  async revisarDeber(b){
-    const c = E.clases.find(x => x.id === b.dataset.id); if(!c) return;
-    if(!(await confirmar('¿Ya revisaste este deber?', `<b>${esc(nombreLargo(c.par))}</b> · ${esc(fCorta(c.fecha))}<br>«${esc(c.deber)}»`, 'Sí, ya lo revisé'))) return;
-    c.deberRev = true; guardar(); render(); toast('Deber marcado como revisado');
-  },
-  resumen(b){ compartirTexto(textoResumen(b.dataset.m || '')); },
   abrirTema(b){ abrirTema(b.dataset.id); },
   hablar(b){ hablar(b.dataset.t); },
   repetir(b){ abrirRepetir(b.dataset.id); },
@@ -2401,11 +2342,10 @@ const ACT = {
     pintarForm();
   },
   fTipo(b){ leerForm(); F.tipo = b.dataset.v; pintarForm(); },
+  fVerTodos(){ leerForm(); F.verTodos = true; pintarForm(); },
   fMotivo(b){ leerForm(); F.motivo = F.motivo === b.dataset.v ? '' : b.dataset.v; pintarForm(); },
-  fHice(b){ leerForm(); const v = b.dataset.v; F.hicimos = F.hicimos.includes(v) ? F.hicimos.filter(x => x !== v) : F.hicimos.concat(v); pintarForm(); },
   fComo(b){ leerForm(); F.como = F.como === b.dataset.v ? '' : b.dataset.v; pintarForm(); },
   fCerrar(b){ F.cerrar[b.dataset.k] = b.checked; },
-  fRevisar(b){ F.revisar[b.dataset.id] = b.checked; },
   fFoto(b){ leerForm(); const i = b.dataset.src === 'camara' ? $('#inFoto') : $('#inGaleria'); i.value = ''; i.click(); },
   fQuitarFoto(b){ leerForm(); const id = b.dataset.id; F.fotos = F.fotos.filter(x => x !== id); if(F.nuevas.includes(id)){ F.nuevas = F.nuevas.filter(x => x !== id); limpiarFotos([id]); } else F.quitadas.push(id); pintarForm(); },
   verFoto(b){ verFoto(b.dataset.id); },

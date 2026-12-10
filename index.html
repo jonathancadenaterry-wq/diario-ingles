@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#3B4CC0">
-<meta name="app-version" content="5">
+<meta name="app-version" content="6">
 <meta name="description" content="Avance de clases por asignatura y curso: Inglés, Matemática, ECA, Estudios Sociales y Animación a la lectura">
 <title>Diario de Clases</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -94,15 +94,11 @@ button{cursor:pointer}
 .hoy-tx{display:flex;flex-direction:column;gap:3px;min-width:0}
 .hoy-cab{display:flex;align-items:center;gap:7px;font-weight:700;font-size:.9rem;flex-wrap:wrap}
 .hoy-tema{font-size:.82rem;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hoy-nota{font-size:.8rem;color:var(--warn);font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tag{font-size:.72rem;font-weight:800;padding:3px 9px;border-radius:20px;background:var(--accent);color:var(--on-accent);white-space:nowrap}
 .tag.gris{background:var(--line);color:var(--ink)}
 .tag.ok{background:var(--ok-soft);color:var(--ok)}
 .tag.warn{background:var(--warn-soft);color:var(--warn)}
-.pend-lista{display:flex;flex-direction:column;gap:8px}
-.pend{display:flex;gap:8px;align-items:flex-start;font-size:.88rem;background:var(--warn-soft);border:none;border-radius:12px;padding:9px 10px;text-align:left;width:100%;line-height:1.35}
-.pend.info{background:var(--accent-soft)}
-.pend>span:nth-child(2){flex:1;min-width:0;overflow-wrap:anywhere}
-.pend-ok{flex:none;width:28px;height:28px;border-radius:50%;border:2px solid var(--warn);color:var(--warn);display:grid;place-items:center;font-weight:800;font-size:.85rem}
 .mat-fila{display:grid;grid-template-columns:40px 1fr 16px;gap:10px;align-items:center;background:var(--surface);border:1px solid var(--line);border-left:6px solid var(--c);border-radius:16px;padding:12px 12px 12px 10px;width:100%;text-align:left}
 .mat-ico{font-size:1.7rem;text-align:center;line-height:1}
 .mat-tx{display:flex;flex-direction:column;gap:6px;min-width:0}
@@ -124,7 +120,6 @@ button{cursor:pointer}
 .par-tema b{font-size:1.02rem;display:block}
 .par-tema span{font-size:.82rem;color:var(--muted)}
 .nota{font-size:.88rem;border-radius:10px;padding:8px 10px;background:var(--accent-soft);border:none;text-align:left;width:100%;line-height:1.4}
-.nota.deber{background:var(--warn-soft)}
 .nota.repasar{background:var(--warn-soft)}
 .nota b{font-weight:700}
 .barra{height:8px;border-radius:6px;background:var(--line);overflow:hidden}
@@ -380,7 +375,7 @@ textarea{min-height:84px;resize:vertical;line-height:1.4}
 
 <script src="contenido.js?v=3"></script>
 <script src="temarios.js?v=4"></script>
-<script src="app.js?v=5"></script>
+<script src="app.js?v=6"></script>
 <script>
 if('serviceWorker' in navigator){
   window.addEventListener('load', ()=>{
