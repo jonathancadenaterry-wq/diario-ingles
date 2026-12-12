@@ -9,8 +9,10 @@
    de unidades y la opción de ocultar las asignaturas o cursos que ya no da (lo anotado nunca se borra).
    Antes de cambiar el horario se guarda aparte una copia intacta de los datos.
    La versión 6 simplifica: Anotar clase pide solo lo que Jarvis usa; sin deberes ni resumen por WhatsApp.
-   Los datos viejos (¿Qué hicimos?, Qué funcionó, deberes) se conservan y siguen yendo a Jarvis. */
-const VERSION_APP = 6;
+   Los datos viejos (¿Qué hicimos?, Qué funcionó, deberes) se conservan y siguen yendo a Jarvis.
+   La versión 7 permite crear un tema nuevo, con su unidad, desde Anotar clase (botón «＋ Tema nuevo»).
+   No cambia la forma de guardar: el tema nuevo es igual a uno creado en la sección Temas. */
+const VERSION_APP = 7;
 const CLAVE = 'diario_ingles_v1';               // la misma clave de la versión 1: así no se pierde nada
 const CLAVE_ANTES_V2 = 'diario_ingles_antes_de_v2';
 const CLAVE_ANTES_V5 = 'diario_ingles_antes_de_v5';
@@ -1128,7 +1130,7 @@ function pintarForm(){
   } else if(!cur0){
     h += `<div class="aviso"><div>👆 Elige primero el curso para ver sus temas.</div></div>`;
   } else {
-    h += `<div class="campo"><label for="fTema">Tema</label><select id="fTema"><option value="">— Sin tema —</option>${opcionesTemas(cur0.prog, F.temaId, p0)}</select>
+    h += `<div class="campo"><div class="lbl-fila"><label for="fTema">Tema</label><button type="button" class="link" data-act="fTemaNuevo">＋ Tema nuevo</button></div><select id="fTema"><option value="">— Sin tema —</option>${opcionesTemas(cur0.prog, F.temaId, p0)}</select>
       ${F.temaId ? `<label class="check"><input type="checkbox" id="fTerminado" ${F.terminado?'checked':''}><span><b>Terminé este tema</b> ${F.pars.length > 1 ? 'en los paralelos elegidos' : ''}<br><span class="muted peq">Si aún falta, déjalo sin marcar: quedará «en curso».</span></span></label>` : ''}</div>`;
     // Temas en curso distintos al elegido: ofrecer darlos por terminados
     if(!editando && F.temaId){
@@ -1785,17 +1787,21 @@ async function revisarEntrada(){
 // ---------- Editar tema ----------
 let T = null;
 const UNI_NUEVA = '__nueva__';
-function abrirEditarTema(id, prog, unidad){
+// op.corto: desde Anotar clase (versión 7) se pide solo ícono, nombre y unidad; al guardar, el tema
+// nuevo queda elegido en la clase que se está anotando. Lo demás se completa luego en la sección Temas.
+function abrirEditarTema(id, prog, unidad, op = {}){
   const t = id ? temaPorId(id) : null;
   const pid = t ? t.prog : prog;
   if(!pid || !progPorId(pid)) return;
   if(!unidad && !t){ const l = temasProg(pid); unidad = l.length ? l[l.length - 1].unidad || '' : ''; }
   T = t ? {id:t.id, prog:pid, icono:t.icono, es:t.es, en:t.en, unidad:t.unidad || '', yt:t.yt || '', vocab:t.vocab.map(x => ({...x})), frases:t.frases.map(x => ({...x}))}
-        : {id:null, prog:pid, icono:'⭐', es:'', en:'', unidad:unidad || '', yt:'', vocab:esIngles({prog:pid}) ? [{en:'', es:'', fig:'', say:''}] : [], frases:[]};
+        : {id:null, prog:pid, icono:'⭐', es:'', en:'', unidad:unidad || '', yt:'', vocab:esIngles({prog:pid}) && !op.corto ? [{en:'', es:'', fig:'', say:''}] : [], frases:[]};
+  if(!t && op.corto){ T.corto = true; T.paraForm = !!op.paraForm; }
   const d = abrirCapa('', {alCerrar:() => { T = null; }});
   d.innerHTML = cabecera(t ? 'Editar tema' : 'Tema nuevo') + `<div class="hoja-cuerpo"><div class="hoja-in" id="tCuerpo"></div></div>
     <footer class="hoja-pie"><div class="in"><button class="btn ghost" data-act="cerrar">Cancelar</button><button class="btn" data-act="guardarTema">Guardar</button></div></footer>`;
   pintarEditarTema();
+  if(T && T.corto){ const n = $('#eEs'); if(n) n.focus(); }
 }
 function leerTema(){
   if(!T) return;
@@ -1824,6 +1830,20 @@ function pintarEditarTema(){
       <div style="display:flex;flex-direction:column;gap:6px;align-items:center"><button class="quitar" data-act="eQuitar" data-lista="${lista}" data-i="${i}" aria-label="Quitar">✕</button>
       <button class="parla" style="width:38px;height:38px" data-act="eProbar" data-lista="${lista}" data-i="${i}" aria-label="Escuchar">${IC.parla}</button></div></div>`).join('');
   const lista = temasProg(T.prog), i = T.id ? lista.findIndex(t => t.id === T.id) : -1;
+  if(T.corto){
+    cu.innerHTML = `<div class="peq muted">${esc(m ? m.nombre : '')} ${esc(pr ? pr.nombre : '')}</div>
+    <div class="campo"><label for="eEs">Nombre del tema</label><input type="text" id="eEs" value="${esc(T.es)}" placeholder="${ing ? 'Ej.: Los colores' : 'Ej.: Suma de enteros'}"></div>
+    <div class="campo"><label for="eUniSel">¿A qué unidad va?</label>
+      <select id="eUniSel"><option value="">— Sin unidad —</option>${unidades.map(u => `<option value="${esc(u)}" ${!T.uniNueva && T.unidad === u ? 'selected' : ''}>${esc(u)}</option>`).join('')}<option value="${UNI_NUEVA}" ${T.uniNueva ? 'selected' : ''}>＋ Nueva unidad…</option></select>
+      ${T.uniNueva ? `<input type="text" id="eUni" value="${esc(T.unidad)}" placeholder="Nombre de la unidad nueva. Ej.: Unidad 3" autocomplete="off">` : ''}
+      <span class="ayuda">Toca la lista para ver tus unidades.</span></div>
+    <div class="campo" style="max-width:9rem"><label for="eIcono">Ícono (un emoji)</label><input type="text" id="eIcono" value="${esc(T.icono)}" maxlength="8"></div>
+    <div class="peq muted">Al guardar, el tema queda elegido en la clase. ${ing ? 'El vocabulario y lo demás' : 'Los detalles'} los puedes agregar después en la sección Temas.</div>`;
+    cu.parentElement.scrollTop = scroll;
+    const su0 = $('#eUniSel', cu);
+    if(su0) su0.addEventListener('change', () => { leerTema(); pintarEditarTema(); const n = $('#eUni'); if(n) n.focus(); });
+    return;
+  }
   cu.innerHTML = `<div class="peq muted">${esc(m ? m.nombre : '')} ${esc(pr ? pr.nombre : '')}</div>
     <div class="fila2"><div class="campo"><label for="eIcono">Ícono (un emoji)</label><input type="text" id="eIcono" value="${esc(T.icono)}" maxlength="8"></div>
       ${ing ? `<div class="campo"><label for="eYt">Para buscar video</label><input type="text" id="eYt" value="${esc(T.yt)}" placeholder="Ej.: colors" autocapitalize="off"></div>` : '<div></div>'}</div>
@@ -1847,7 +1867,9 @@ function guardarTema(){
   leerTema();
   if(!T.es.trim()){ toast('Escribe el nombre del tema'); return; }
   const limpia = l => l.filter(x => x.en.trim() || x.es.trim()).map(x => ({en:x.en.trim(), es:x.es.trim(), fig:x.fig.trim(), say:x.say || ''}));
+  if(T.uniNueva && !T.unidad.trim()){ toast('Escribe el nombre de la unidad nueva'); const n = $('#eUni'); if(n) n.focus(); return; }
   const datos = {icono:T.icono, es:T.es.trim(), en:T.en.trim(), yt:T.yt.trim(), unidad:T.unidad.trim(), vocab:limpia(T.vocab), frases:limpia(T.frases)};
+  let idNuevo = '';
   if(T.id){
     const t = temaPorId(T.id);
     // Si cambió el texto en inglés, la voz debe leer el texto nuevo
@@ -1865,16 +1887,22 @@ function guardarTema(){
   } else {
     const t = Object.assign({id:'p' + uid(), prog:T.prog, video:'', notas:'', orden:0}, datos);
     E.temas.push(t);
+    idNuevo = t.id;
     const lista = temasProg(T.prog).filter(x => x.id !== t.id);
     let pos = -1; lista.forEach((x, k) => { if((x.unidad || '') === datos.unidad) pos = k; });
     lista.splice(pos < 0 ? lista.length : pos + 1, 0, t);
     reordenar(T.prog, lista);
   }
-  guardar();
-  const nuevo = !T.id;
+  if(!guardar()) return;
+  const nuevo = !T.id, paraForm = T.paraForm;
   cerrarCapa();
   refrescarCapas();
-  toast(nuevo ? 'Tema agregado' : 'Tema guardado');
+  // Creado desde Anotar clase: el tema nuevo queda elegido en la clase
+  if(paraForm && F && idNuevo){
+    F.temaId = idNuevo; F.temaManual = true; F.terminado = false;
+    pintarForm();
+  }
+  toast(nuevo ? 'Tema agregado' + (paraForm && F ? ' y elegido' : '') : 'Tema guardado');
 }
 
 // ---------- ¿En qué tema voy? (para empezar a mitad de año) ----------
@@ -2343,6 +2371,13 @@ const ACT = {
   },
   fTipo(b){ leerForm(); F.tipo = b.dataset.v; pintarForm(); },
   fVerTodos(){ leerForm(); F.verTodos = true; pintarForm(); },
+  fTemaNuevo(){
+    leerForm();
+    const cur = F && F.pars[0] ? parPorId(F.pars[0]) : null; if(!cur) return;
+    // Propone la unidad del tema elegido; si no hay tema elegido, la del último tema de la lista
+    const sel = F.temaId ? temaPorId(F.temaId) : null;
+    abrirEditarTema(null, cur.prog, sel ? sel.unidad || '' : '', {corto:true, paraForm:true});
+  },
   fMotivo(b){ leerForm(); F.motivo = F.motivo === b.dataset.v ? '' : b.dataset.v; pintarForm(); },
   fComo(b){ leerForm(); F.como = F.como === b.dataset.v ? '' : b.dataset.v; pintarForm(); },
   fCerrar(b){ F.cerrar[b.dataset.k] = b.checked; },

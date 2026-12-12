@@ -260,7 +260,9 @@ details.plega .dentro{padding:0 0 14px}
 
 /* Formularios */
 .campo{display:flex;flex-direction:column;gap:6px}
-.campo>label,.campo>.lbl{font-size:.86rem;font-weight:700;color:var(--muted)}
+.campo>label,.campo>.lbl,.lbl-fila>label{font-size:.86rem;font-weight:700;color:var(--muted)}
+.lbl-fila{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.lbl-fila .link{padding:2px 2px}
 .campo .ayuda{font-size:.8rem;color:var(--muted)}
 input[type=text],input[type=date],input[type=time],input[type=url],select,textarea{width:100%;border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:12px;font-size:1rem}
 textarea{min-height:84px;resize:vertical;line-height:1.4}
@@ -375,7 +377,7 @@ textarea{min-height:84px;resize:vertical;line-height:1.4}
 
 <script src="contenido.js?v=3"></script>
 <script src="temarios.js?v=4"></script>
-<script src="app.js?v=6"></script>
+<script src="app.js?v=7"></script>
 <script>
 if('serviceWorker' in navigator){
   window.addEventListener('load', ()=>{
